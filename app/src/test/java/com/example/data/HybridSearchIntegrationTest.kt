@@ -44,10 +44,11 @@ class HybridSearchIntegrationTest {
     fun setUp() {
         IntelligenceCache.clear()
         context = ApplicationProvider.getApplicationContext()
+        val directExecutor = java.util.concurrent.Executor { it.run() }
         database = Room.inMemoryDatabaseBuilder(context, AuraDatabase::class.java)
             .allowMainThreadQueries()
-            .setQueryExecutor(testDispatcher.asExecutor())
-            .setTransactionExecutor(testDispatcher.asExecutor())
+            .setQueryExecutor(directExecutor)
+            .setTransactionExecutor(directExecutor)
             .build()
         
         repository = MediaRepository(dispatcher = testDispatcher)

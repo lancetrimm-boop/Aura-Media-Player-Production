@@ -10,7 +10,6 @@ import com.example.data.TasteDNA
 import com.example.data.db.AuraDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -30,7 +29,6 @@ import java.util.concurrent.Executor
 class CumulativeLikeTest {
 
     private val testDispatcher = StandardTestDispatcher()
-    private val testScope = TestScope(testDispatcher)
     private lateinit var database: AuraDatabase
     private lateinit var repository: MediaRepository
 
@@ -104,7 +102,7 @@ class CumulativeLikeTest {
     }
 
     @Test
-    fun testFavoriteOn_CreatesOneLike() = testScope.runTest {
+    fun testFavoriteOn_CreatesOneLike() = runTest(testDispatcher) {
         val item = createMediaItem(id = "item_1", isFavorite = false)
         seedMediaItems(listOf(item))
 
@@ -122,7 +120,7 @@ class CumulativeLikeTest {
     }
 
     @Test
-    fun testFavoriteOff_DoesNotRemoveLike() = testScope.runTest {
+    fun testFavoriteOff_DoesNotRemoveLike() = runTest(testDispatcher) {
         val item = createMediaItem(id = "item_2", isFavorite = false)
         seedMediaItems(listOf(item))
 
@@ -141,7 +139,7 @@ class CumulativeLikeTest {
     }
 
     @Test
-    fun testRepeatedFavoriteCycles_AccumulatesLikes() = testScope.runTest {
+    fun testRepeatedFavoriteCycles_AccumulatesLikes() = runTest(testDispatcher) {
         val item = createMediaItem(id = "item_3", isFavorite = false)
         seedMediaItems(listOf(item))
 
@@ -172,7 +170,7 @@ class CumulativeLikeTest {
     }
 
     @Test
-    fun testHistoricalLikeEvidence_SurvivesUnfavoriteInDatabase() = testScope.runTest {
+    fun testHistoricalLikeEvidence_SurvivesUnfavoriteInDatabase() = runTest(testDispatcher) {
         val item = createMediaItem(id = "item_4", isFavorite = false)
         seedMediaItems(listOf(item))
 
@@ -190,7 +188,7 @@ class CumulativeLikeTest {
     }
 
     @Test
-    fun testLikeRecording_IsIndependentOfFineTuning() = testScope.runTest {
+    fun testLikeRecording_IsIndependentOfFineTuning() = runTest(testDispatcher) {
         val initialDna = TasteDNA(
             isFineTuningEnabled = false,
             vibrancy = 0.5,
@@ -215,7 +213,7 @@ class CumulativeLikeTest {
     }
 
     @Test
-    fun testPriority1Invariant_RemainsIntactDuringLikeAccumulation() = testScope.runTest {
+    fun testPriority1Invariant_RemainsIntactDuringLikeAccumulation() = runTest(testDispatcher) {
         val initialDna = TasteDNA(
             isFineTuningEnabled = true,
             vibrancy = 0.5,

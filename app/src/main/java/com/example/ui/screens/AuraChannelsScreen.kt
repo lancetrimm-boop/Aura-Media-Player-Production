@@ -293,7 +293,6 @@ fun AuraChannelsScreen(
 private fun getEmptyStateMessage(channel: Channel): String {
     return when (channel.id) {
         "FAVORITES" -> "No Favorites Marked"
-        "CONTINUE" -> "No Continuing Series"
         "REDISCOVER" -> "Nothing to Rediscover"
         "MOOD" -> "No Matching Mood Items"
         "ME_TV" -> "No Media in Channel"

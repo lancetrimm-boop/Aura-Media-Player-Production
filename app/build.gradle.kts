@@ -1,5 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.util.Properties
+import java.time.Duration
 
 plugins {
   alias(libs.plugins.android.application)
@@ -19,8 +20,8 @@ android {
     applicationId = "com.aistudio.auramediaplayer.v3.ppqtdt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.2"
+    versionCode = 10
+    versionName = "1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     multiDexEnabled = true
@@ -244,4 +245,15 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+}
+
+tasks.withType<Test>().configureEach {
+  if (name.contains("UnitTest", ignoreCase = true)) {
+    timeout.set(Duration.ofMinutes(40))
+    testLogging {
+      events("started", "passed", "skipped", "failed", "standardOut", "standardError")
+      exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+      showStandardStreams = true
+    }
+  }
 }

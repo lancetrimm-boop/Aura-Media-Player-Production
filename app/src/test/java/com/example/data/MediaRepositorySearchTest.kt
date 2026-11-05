@@ -322,6 +322,8 @@ class MediaRepositorySearchTest {
             modelDescriptor = mockDescriptor, dimensionality = 512, vector = vectorB, sourceDataHash = "hB"
         )
 
+        whenever(semanticRepo.getForMedia(eq("item_A"))).thenReturn(listOf(repA))
+        whenever(semanticRepo.getForMedia(eq("item_B"))).thenReturn(listOf(repB))
         whenever(semanticRepo.getSpecificRepresentation(eq("item_A"), eq(SemanticRepresentationType.VISUAL), any())).thenReturn(repA)
         whenever(semanticRepo.getSpecificRepresentation(eq("item_B"), eq(SemanticRepresentationType.VISUAL), any())).thenReturn(repB)
 
@@ -366,7 +368,7 @@ class MediaRepositorySearchTest {
     }
 
     @Test
-    fun testSimilarPrecisionThreshold_Below045Excluded_AtOrAbove045Included() = runTest(testDispatcher) {
+    fun testSimilarPrecisionThreshold_Below035Excluded_AtOrAbove035Included() = runTest(testDispatcher) {
         val refItem = MediaItem(id = "ref_item", title = "Reference", mediaType = "PHOTO")
         val candidateLow = MediaItem(id = "item_low", title = "Low Sim", mediaType = "PHOTO")
         val candidateHigh = MediaItem(id = "item_high", title = "High Sim", mediaType = "PHOTO")
@@ -375,20 +377,43 @@ class MediaRepositorySearchTest {
 
         val mockDescriptor = mobileClipProvider.descriptor!!
         val refVector = FloatArray(512) { 0.5f }
-        val lowVector = FloatArray(512) { 0.44f } // Score 0.44 < 0.45 threshold -> Excluded
-        val highVector = FloatArray(512) { 0.46f } // Score 0.46 >= 0.45 threshold -> Included
+        val lowVector = FloatArray(512) { 0.30f } // Score 0.30 < 0.35 threshold -> Excluded
+        val highVector = FloatArray(512) { 0.38f } // Score 0.38 >= 0.35 threshold -> Included
 
         val repRef = SemanticRepresentation(id = "rep_ref", mediaId = "ref_item", type = SemanticRepresentationType.VISUAL, modelDescriptor = mockDescriptor, dimensionality = 512, vector = refVector, sourceDataHash = "hRef")
         val repLow = SemanticRepresentation(id = "rep_low", mediaId = "item_low", type = SemanticRepresentationType.VISUAL, modelDescriptor = mockDescriptor, dimensionality = 512, vector = lowVector, sourceDataHash = "hLow")
         val repHigh = SemanticRepresentation(id = "rep_high", mediaId = "item_high", type = SemanticRepresentationType.VISUAL, modelDescriptor = mockDescriptor, dimensionality = 512, vector = highVector, sourceDataHash = "hHigh")
 
         whenever(semanticRepo.getSpecificRepresentation(eq("ref_item"), eq(SemanticRepresentationType.VISUAL), any())).thenReturn(repRef)
-        whenever(semanticRepo.getCompatibleRepresentations(eq(SemanticRepresentationType.VISUAL), any())).thenReturn(listOf(repRef, repLow, repHigh))
+        whenever(semanticRepo.getSpecificRepresentation(eq("item_low"), eq(SemanticRepresentationType.VISUAL), any())).thenReturn(repLow)
+        whenever(semanticRepo.getSpecificRepresentation(eq("item_high"), eq(SemanticRepresentationType.VISUAL), any())).thenReturn(repHigh)
+        whenever(semanticRepo.getForMedia(eq("ref_item"))).thenReturn(listOf(repRef))
+        whenever(semanticRepo.getForMedia(eq("item_low"))).thenReturn(listOf(repLow))
+        whenever(semanticRepo.getForMedia(eq("item_high"))).thenReturn(listOf(repHigh))
+
+        val retrievalRouter: RetrievalRouter = mock()
+        val reranker: MultimodalReranker = mock()
+        val realCore = AuraIntelligenceCore(repository, retrievalRouter, reranker, testDispatcher)
+
+        val coreField = MediaRepository::class.java.getDeclaredField("intelligenceCore")
+        coreField.isAccessible = true
+        coreField.set(repository, realCore)
+
+        whenever(retrievalRouter.retrieve(any())).thenReturn(mapOf(
+            SearchChannel.SEMANTIC_VISUAL to listOf(
+                RankedChannelItem("item_low", 0.30f, 1),
+                RankedChannelItem("item_high", 0.38f, 2)
+            )
+        ))
+        whenever(reranker.rerank(any(), anyOrNull(), anyOrNull(), any())).thenReturn(listOf(
+            HybridCandidate("item_low", 0.30, mapOf(SearchChannel.SEMANTIC_VISUAL to 1), mapOf(SearchChannel.SEMANTIC_VISUAL to 0.30f)),
+            HybridCandidate("item_high", 0.38, mapOf(SearchChannel.SEMANTIC_VISUAL to 2), mapOf(SearchChannel.SEMANTIC_VISUAL to 0.38f))
+        ))
 
         val response = repository.getSimilarMedia(refItem)
         
-        // Excludes source item (ref_item) and item_low (score 0.44 < 0.45 threshold)
-        // Includes item_high (score 0.46 >= 0.45 threshold)
+        // Excludes source item (ref_item) and item_low (score 0.30 < 0.35 threshold)
+        // Includes item_high (score 0.38 >= 0.35 threshold)
         assertTrue(response.isSuccess)
         val resultIds = response.candidates.map { it.item.id }
         assertFalse(resultIds.contains("ref_item"))

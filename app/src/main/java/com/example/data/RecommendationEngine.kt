@@ -225,12 +225,12 @@ object RecommendationEngine {
                 val response = core.processRequest(req)
                 if (response.isSuccess && response.candidates.isNotEmpty()) {
                     val rawCandidates = response.candidates.map { it.item to it.rankScore.toFloat() }
-                    if (compareSort != CompareSortOption.RECOMMENDED && compareStrategy == CompareStrategy.PERSONALIZED) {
+                    if (compareSort != CompareSortOption.RECOMMENDED) {
                         val reSorted = when (compareSort) {
-                            CompareSortOption.NEWEST -> rawCandidates.sortedByDescending { it.first.dateAdded }
-                            CompareSortOption.OLDEST -> rawCandidates.sortedBy { it.first.dateAdded }
-                            CompareSortOption.LARGEST_FILES -> rawCandidates.sortedByDescending { it.first.sizeBytes }
-                            CompareSortOption.SMALLEST_FILES -> rawCandidates.sortedBy { it.first.sizeBytes }
+                            CompareSortOption.NEWEST -> rawCandidates.sortedWith(compareByDescending<Pair<MediaItem, Float>> { it.first.dateAdded }.thenBy { it.first.id })
+                            CompareSortOption.OLDEST -> rawCandidates.sortedWith(compareBy<Pair<MediaItem, Float>> { it.first.dateAdded }.thenBy { it.first.id })
+                            CompareSortOption.LARGEST_FILES -> rawCandidates.sortedWith(compareByDescending<Pair<MediaItem, Float>> { it.first.sizeBytes }.thenBy { it.first.id })
+                            CompareSortOption.SMALLEST_FILES -> rawCandidates.sortedWith(compareBy<Pair<MediaItem, Float>> { it.first.sizeBytes }.thenBy { it.first.id })
                             else -> rawCandidates
                         }
                         return reSorted
@@ -260,18 +260,18 @@ object RecommendationEngine {
         
         val sortedPool = if (compareSort != CompareSortOption.RECOMMENDED) {
             when (compareSort) {
-                CompareSortOption.NEWEST -> basePool.sortedByDescending { it.dateAdded }
-                CompareSortOption.OLDEST -> basePool.sortedBy { it.dateAdded }
-                CompareSortOption.LARGEST_FILES -> basePool.sortedByDescending { it.sizeBytes }
-                CompareSortOption.SMALLEST_FILES -> basePool.sortedBy { it.sizeBytes }
+                CompareSortOption.NEWEST -> basePool.sortedWith(compareByDescending<MediaItem> { it.dateAdded }.thenBy { it.id })
+                CompareSortOption.OLDEST -> basePool.sortedWith(compareBy<MediaItem> { it.dateAdded }.thenBy { it.id })
+                CompareSortOption.LARGEST_FILES -> basePool.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
+                CompareSortOption.SMALLEST_FILES -> basePool.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
                 else -> basePool
             }
         } else {
             when (compareStrategy) {
-                CompareStrategy.REDISCOVER -> basePool.sortedByDescending { it.rating }
-                CompareStrategy.LEAST_INTERACTED -> basePool.sortedBy { it.viewCount }
+                CompareStrategy.REDISCOVER -> basePool.sortedWith(compareByDescending<MediaItem> { it.rating }.thenBy { it.id })
+                CompareStrategy.LEAST_INTERACTED -> basePool.sortedWith(compareBy<MediaItem> { it.viewCount }.thenBy { it.id })
                 CompareStrategy.EXPLORE -> basePool.shuffled(java.util.Random(seed))
-                else -> basePool.sortedByDescending { it.rating }
+                else -> basePool.sortedWith(compareByDescending<MediaItem> { it.rating }.thenBy { it.id })
             }
         }
         

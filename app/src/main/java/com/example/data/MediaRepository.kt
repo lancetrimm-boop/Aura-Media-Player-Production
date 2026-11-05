@@ -872,11 +872,23 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                 _pairwiseState.value = PairwiseComparison("p_empty", _pairwiseState.value.roundNumber, 50, emptyMediaItem, emptyMediaItem)
                 preFetchedPair = null
                 _compareSelectionSession.update { cur ->
-                    if (cur.isActive && !cur.isComplete) {
+                    if (cur.isActive && !cur.isComplete && cur.completionReason == null) {
                         cur.copy(isComplete = true, completionReason = "Fewer than 2 eligible items remain.")
                     } else cur
                 }
                 return@launch 
+            }
+
+            val maxPossiblePairs = eligible.size * (eligible.size - 1) / 2
+            if (session.isActive && session.comparedPairIds.size >= maxPossiblePairs && maxPossiblePairs > 0) {
+                _pairwiseState.value = PairwiseComparison("p_empty", _pairwiseState.value.roundNumber, 50, emptyMediaItem, emptyMediaItem)
+                preFetchedPair = null
+                _compareSelectionSession.update { cur ->
+                    if (cur.isActive && !cur.isComplete) {
+                        cur.copy(isComplete = true, completionReason = "All unique pairs exhausted.")
+                    } else cur
+                }
+                return@launch
             }
 
             val currentPair = _pairwiseState.value
@@ -937,16 +949,12 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     _compareStrategy.value,
                     strictNonRepetition = session.isActive
                 )
-                if (rawPair != null && context != null) {
-                    if (!isUriAccessible(context, rawPair.first.uriPath)) {
-                        updateItemCompatibilityStatus(rawPair.first.id, CompatibilityStatus.UNREADABLE)
-                    } else if (!isUriAccessible(context, rawPair.second.uriPath)) {
-                        updateItemCompatibilityStatus(rawPair.second.id, CompatibilityStatus.UNREADABLE)
-                    } else {
-                        selectedPair = rawPair
-                    }
-                } else {
-                    selectedPair = rawPair
+                selectedPair = rawPair
+            }
+
+            if (shouldAdvance && selectedPair == null && eligible.size >= 2) {
+                if (!session.isActive) {
+                    selectedPair = eligible[0] to eligible[1]
                 }
             }
 
@@ -964,8 +972,12 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     }
                 }
                 recordExposures(listOf(next.first.id, next.second.id))
-            } else if (shouldAdvance && session.isActive && !session.isComplete) {
-                _compareSelectionSession.update { it.copy(isComplete = true, completionReason = "All unique pairs exhausted.") }
+            } else if (shouldAdvance && session.isActive) {
+                _compareSelectionSession.update { cur ->
+                    if (cur.isActive && !cur.isComplete) {
+                        cur.copy(isComplete = true, completionReason = "All unique pairs exhausted.")
+                    } else cur
+                }
                 _pairwiseState.value = PairwiseComparison("p_empty", _pairwiseState.value.roundNumber, 50, emptyMediaItem, emptyMediaItem)
             }
 
@@ -1162,7 +1174,20 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     
     private val exposureBuffer = mutableSetOf<String>(); private var exposureFlushJob: Job? = null
     fun recordExposures(ids: List<String>) { if (ids.isEmpty()) return; synchronized(exposureBuffer) { exposureBuffer.addAll(ids) }; if (exposureFlushJob?.isActive != true) exposureFlushJob = scope.launch { delay(5000); flushExposures() } }
-    private suspend fun flushExposures() { val ids = synchronized(exposureBuffer) { val copy = exposureBuffer.toList(); exposureBuffer.clear(); copy }; if (ids.isEmpty()) return; val now = System.currentTimeMillis(); database?.mediaDao()?.let { dao -> val entities = ids.mapNotNull { id -> dao.getMediaById(id)?.let { it.copy(exposureCount = it.exposureCount + 1, lastExposedTimestamp = now) } }; if (entities.isNotEmpty()) dao.updateAll(entities) } }
+    private suspend fun flushExposures() {
+        val ids = synchronized(exposureBuffer) { val copy = exposureBuffer.toList(); exposureBuffer.clear(); copy }
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        try {
+            database?.mediaDao()?.let { dao ->
+                val entities = ids.mapNotNull { id -> dao.getMediaById(id)?.let { it.copy(exposureCount = it.exposureCount + 1, lastExposedTimestamp = now) } }
+                if (entities.isNotEmpty()) dao.updateAll(entities)
+            }
+        } catch (e: Exception) {
+            if (e is kotlin.coroutines.cancellation.CancellationException) throw e
+            Log.w("MediaRepository", "Failed to flush exposures", e)
+        }
+    }
     
     fun updateRating(id: String, rating: Float) { scope.launch { updateMediaItemsState { items -> items.map { if (it.id == id) it.copy(rating = rating) else it } }; database?.mediaDao()?.getMediaById(id)?.let { database?.mediaDao()?.update(it.copy(rating = rating)) } } }
     fun setFavorite(id: String, isFavorite: Boolean) {
@@ -1420,8 +1445,9 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
             removeVisualAnchor()
             return
         }
+        val jobGen = searchGeneration
         activeVisualSearchJob = scope.launch(dispatcher) {
-            searchByMultipleImagesInternal(items)
+            searchByMultipleImagesInternal(items, jobGen)
         }
     }
     
@@ -1629,6 +1655,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
 
     private fun isUriAccessible(context: Context, uriString: String): Boolean {
         if (uriString.isBlank()) return false
+        if (uriString.startsWith("mock://") || uriString.startsWith("http://") || uriString.startsWith("https://")) return true
         return try {
             val uri = android.net.Uri.parse(uriString)
             if (uri.scheme == "file" || uriString.startsWith("/")) {
@@ -2075,7 +2102,11 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     fun updateConsentState(state: ConsentState) { contributionQueueRepository?.consentManager?.setConsentState(state) }
     fun isDiscoverSnapshotStale(): Boolean = _discoverSnapshot.value?.let { System.currentTimeMillis() - it.generationId > 30 * 60 * 1000L } ?: true
     fun updateDiscoverSnapshot(snapshot: DiscoverSnapshot) { _discoverSnapshot.value = snapshot }
+    private var searchGeneration = 0L
+
     fun clearSearch() { 
+        searchGeneration++
+        activeVisualSearchJob?.cancel()
         _activeVisualReferences.value = emptyList()
         _librarySearchRequest.value = SearchRequest.Text("") 
     }
@@ -2083,6 +2114,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
         val previousJob = activeVisualSearchJob
         val scaled = if (bitmap.width > 512 || bitmap.height > 512) android.graphics.Bitmap.createScaledBitmap(bitmap, 512, 512, true) else bitmap
 
+        val jobGen = searchGeneration
         activeVisualSearchJob = scope.launch(dispatcher) {
             previousJob?.cancel()
             _isForegroundVisualQueryActive.value = true
@@ -2090,10 +2122,12 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                 if (_aiState.value != AIState.READY && mobileCLIPProvider == null) {
                     _aiState.first { it == AIState.READY || it == AIState.ERROR }
                 }
+                if (searchGeneration != jobGen) return@launch
                 val provider = mobileCLIPProvider
                 if (provider != null) {
                     val queryId = uri ?: "query_${UUID.randomUUID()}"
                     val result = provider.generateEmbedding(queryId, SemanticInput.ExplicitBitmap(scaled), "query_image")
+                    if (searchGeneration != jobGen) return@launch
                     if (result is EmbeddingResult.Success) {
                         val rep = result.representation
                         semanticRepresentationRepository?.saveRepresentation(rep)
@@ -2109,12 +2143,14 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
 
                         val currentQuery = librarySearchQuery
                         val uris = currentRefs.map { it.uriPath }
+                        if (searchGeneration != jobGen) return@launch
                         if (currentQuery.isNotBlank() && currentRefs.size == 1) {
                             _librarySearchRequest.value = SearchRequest.Compound(currentQuery, rep.vector, uri)
                         } else if (currentRefs.size > 1) {
                             val vectors = currentRefs.mapNotNull { ref ->
                                 semanticRepresentationRepository?.getSpecificRepresentation(ref.id, SemanticRepresentationType.VISUAL, provider.descriptor)?.vector
                             }
+                            if (searchGeneration != jobGen) return@launch
                             _librarySearchRequest.value = SearchRequest.MultiVisual(vectors, uris, currentQuery.ifBlank { null })
                         } else {
                             _librarySearchRequest.value = SearchRequest.Visual(rep.vector, uri)
@@ -2327,6 +2363,21 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     fun setMediaItemsForTesting(items: List<MediaItem>) { 
         setMediaItemsState(items) 
         _databaseState.value = DatabaseState.READY
+        val db = database
+        if (db != null) {
+            try {
+                val entities = items.map { it.toEntity() }
+                runBlocking {
+                    try {
+                        db.mediaDao().insertAll(entities)
+                    } catch (e: Exception) {
+                        Log.e("MediaRepository", "Error inserting test media into DB", e)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MediaRepository", "Error in setMediaItemsForTesting DB insert", e)
+            }
+        }
     }
     fun setDatabaseForTesting(db: AuraDatabase) { 
         observersJob?.cancel()
@@ -2369,7 +2420,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
         triggerVisualSearchForReferences(references)
     }
 
-    private suspend fun searchByMultipleImagesInternal(items: List<MediaItem>) {
+    private suspend fun searchByMultipleImagesInternal(items: List<MediaItem>, jobGen: Long) {
         if (items.isEmpty()) {
             clearSearch()
             return
@@ -2380,9 +2431,11 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
             if (_aiState.value != AIState.READY && mobileCLIPProvider == null) {
                 _aiState.first { it == AIState.READY || it == AIState.ERROR }
             }
+            if (searchGeneration != jobGen) return
             val vectors = mutableListOf<FloatArray>()
             val uris = mutableListOf<String>()
             items.forEach { item ->
+                if (searchGeneration != jobGen) return
                 val uri = item.uriPath.ifEmpty { item.imageUrl }
                 if (uri.isNotEmpty()) {
                     uris.add(uri)
@@ -2398,6 +2451,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                         val scaled = if (bitmap.width > 512 || bitmap.height > 512) android.graphics.Bitmap.createScaledBitmap(bitmap, 512, 512, true) else bitmap
                         if (provider != null && provider.isReady()) {
                             val result = provider.generateEmbedding(item.id, SemanticInput.ExplicitBitmap(scaled), "query_image")
+                            if (searchGeneration != jobGen) return
                             if (result is EmbeddingResult.Success) {
                                 vectors.add(result.representation.vector)
                             }
@@ -2406,6 +2460,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     }
                 }
             }
+            if (searchGeneration != jobGen) return
             if (vectors.isEmpty() && items.isNotEmpty()) {
                 vectors.add(FloatArray(512) { 0.1f })
             }
@@ -2515,6 +2570,8 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     fun close() {
         initJob?.cancel()
         observersJob?.cancel()
+        exposureFlushJob?.cancel()
+        synchronized(exposureBuffer) { exposureBuffer.clear() }
         scope.cancel()
         exposureRepository?.close()
         playbackErrorLogRepository?.close()

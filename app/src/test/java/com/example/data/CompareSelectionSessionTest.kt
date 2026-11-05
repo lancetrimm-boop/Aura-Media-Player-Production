@@ -29,10 +29,11 @@ class CompareSelectionSessionTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        val directExecutor = java.util.concurrent.Executor { it.run() }
         database = Room.inMemoryDatabaseBuilder(context, AuraDatabase::class.java)
             .allowMainThreadQueries()
-            .setQueryExecutor(testDispatcher.asExecutor())
-            .setTransactionExecutor(testDispatcher.asExecutor())
+            .setQueryExecutor(directExecutor)
+            .setTransactionExecutor(directExecutor)
             .build()
 
         repository = MediaRepository(testDispatcher)
@@ -231,8 +232,8 @@ class CompareSelectionSessionTest {
         assertEquals("2", top[1])
         
         // Strategy: REDISCOVER -> Items user likes + interaction age bonus
+        repository.setCompareSort(CompareSortOption.RECOMMENDED)
         repository.setCompareStrategy(CompareStrategy.REDISCOVER)
-        repository.setCompareSort(CompareSortOption.NEWEST)
         advanceUntilIdle()
         top = repository.pairwiseDiagnostics.value.topCandidateIds
         // Item 1 has rating 5f (liked), interaction age bonus logic applies.

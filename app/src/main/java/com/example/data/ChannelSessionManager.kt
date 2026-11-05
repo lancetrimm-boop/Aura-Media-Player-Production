@@ -61,13 +61,23 @@ class ChannelSessionManager(
         _channelState.value = ChannelState.Loading(channel)
 
         try {
+            val availableMedia = repository.candidateEligibleMediaItems.value
             val core = repository.intelligenceCore
+            if (availableMedia.isEmpty() && repository.databaseState.value == DatabaseState.READY) {
+                sessionMutex.withLock {
+                    if (newGen != currentSessionGeneration) return@withContext
+                    activeBlockItems.clear()
+                    updateWhatsNextLocked()
+                    _channelState.value = ChannelState.Success(channel, emptyList())
+                }
+                return@withContext
+            }
+
             if (core == null) {
                 _channelState.value = ChannelState.Error(channel, "Intelligence engine not ready")
                 return@withContext
             }
 
-            val availableMedia = repository.candidateEligibleMediaItems.value
             if (availableMedia.isNotEmpty()) {
                 val db = repository.getDatabase()
                 val feedback = db?.programmingFeedbackDao()?.getAllFeedback() ?: emptyList()

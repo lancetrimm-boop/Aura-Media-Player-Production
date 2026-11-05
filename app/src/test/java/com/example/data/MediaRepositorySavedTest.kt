@@ -49,10 +49,11 @@ class MediaRepositorySavedTest {
 
     private fun TestScope.setupTestEnvironment(): MediaRepository {
         val testDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val directExecutor = java.util.concurrent.Executor { it.run() }
         database = Room.inMemoryDatabaseBuilder(context, AuraDatabase::class.java)
             .allowMainThreadQueries()
-            .setQueryExecutor(testDispatcher.asExecutor())
-            .setTransactionExecutor(testDispatcher.asExecutor())
+            .setQueryExecutor(directExecutor)
+            .setTransactionExecutor(directExecutor)
             .build()
 
         val repo = MediaRepository(testDispatcher)

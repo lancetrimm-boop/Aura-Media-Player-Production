@@ -34,6 +34,17 @@ class CleanupSelectionAndViewTest {
 
     private val testDispatcher = StandardTestDispatcher()
 
+    private val activeViewModels = mutableListOf<CleanupReviewViewModel>()
+
+    private fun createViewModel(
+        repo: MediaRepository,
+        entitlementRepo: EntitlementRepository
+    ): CleanupReviewViewModel {
+        val vm = CleanupReviewViewModel(repo, entitlementRepo, testDispatcher)
+        activeViewModels.add(vm)
+        return vm
+    }
+
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
@@ -41,6 +52,21 @@ class CleanupSelectionAndViewTest {
 
     @After
     fun tearDown() {
+        activeViewModels.forEach { vm ->
+            try {
+                val clearMethod = androidx.lifecycle.ViewModel::class.java.getDeclaredMethod("clear")
+                clearMethod.isAccessible = true
+                clearMethod.invoke(vm)
+            } catch (_: Exception) {
+                try {
+                    val clearMethod = androidx.lifecycle.ViewModel::class.java.getDeclaredMethod("onCleared")
+                    clearMethod.isAccessible = true
+                    clearMethod.invoke(vm)
+                } catch (_: Exception) {}
+            }
+        }
+        activeViewModels.clear()
+        testDispatcher.scheduler.advanceUntilIdle()
         Dispatchers.resetMain()
     }
 
@@ -68,7 +94,7 @@ class CleanupSelectionAndViewTest {
         whenever(mockEntitlementRepo.proState).thenReturn(MutableStateFlow(ProState.Pro()))
         whenever(mockEntitlementRepo.isFeatureAvailable(ProFeature.CLEANUP_AUTOMATION)).thenReturn(true)
 
-        val viewModel = CleanupReviewViewModel(mockRepo, mockEntitlementRepo, testDispatcher)
+        val viewModel = createViewModel(mockRepo, mockEntitlementRepo)
         testScheduler.advanceUntilIdle()
 
         // Verify initial state: recommendations exist, but selectedIds is empty (Keep All NOT active)
@@ -110,7 +136,7 @@ class CleanupSelectionAndViewTest {
         whenever(mockEntitlementRepo.proState).thenReturn(MutableStateFlow(ProState.Pro()))
         whenever(mockEntitlementRepo.isFeatureAvailable(ProFeature.CLEANUP_AUTOMATION)).thenReturn(true)
 
-        val viewModel = CleanupReviewViewModel(mockRepo, mockEntitlementRepo, testDispatcher)
+        val viewModel = createViewModel(mockRepo, mockEntitlementRepo)
         testScheduler.advanceUntilIdle()
 
         viewModel.selectCategory(CleanupCategory.SPACE_HOGS)
@@ -152,7 +178,7 @@ class CleanupSelectionAndViewTest {
         whenever(mockEntitlementRepo.proState).thenReturn(MutableStateFlow(ProState.Pro()))
         whenever(mockEntitlementRepo.isFeatureAvailable(ProFeature.CLEANUP_AUTOMATION)).thenReturn(true)
 
-        val viewModel = CleanupReviewViewModel(mockRepo, mockEntitlementRepo, testDispatcher)
+        val viewModel = createViewModel(mockRepo, mockEntitlementRepo)
         testScheduler.advanceUntilIdle()
 
         viewModel.selectCategory(CleanupCategory.SPACE_HOGS)
@@ -188,7 +214,7 @@ class CleanupSelectionAndViewTest {
         whenever(mockEntitlementRepo.proState).thenReturn(MutableStateFlow(ProState.Pro()))
         whenever(mockEntitlementRepo.isFeatureAvailable(ProFeature.CLEANUP_AUTOMATION)).thenReturn(true)
 
-        val viewModel = CleanupReviewViewModel(mockRepo, mockEntitlementRepo, testDispatcher)
+        val viewModel = createViewModel(mockRepo, mockEntitlementRepo)
         testScheduler.advanceUntilIdle()
 
         val initialSelected = viewModel.uiState.value.selectedIds

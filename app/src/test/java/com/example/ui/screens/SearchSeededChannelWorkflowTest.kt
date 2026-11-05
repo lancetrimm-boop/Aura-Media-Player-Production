@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.viewModelScope
 import com.example.data.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -15,7 +19,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchSeededChannelWorkflowTest {
 
-    private val testDispatcher = StandardTestDispatcher()
+    private lateinit var testDispatcher: TestDispatcher
     private lateinit var repository: MediaRepository
     private lateinit var viewModel: ChannelViewModel
 
@@ -26,7 +30,8 @@ class SearchSeededChannelWorkflowTest {
 
     @Before
     fun setUp() {
-        kotlinx.coroutines.Dispatchers.setMain(testDispatcher)
+        testDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(testDispatcher)
         ChannelRegistry.clearCustomChannelsForTesting()
         repository = MediaRepository(testDispatcher)
         repository.setMediaItemsForTesting(listOf(item1, item2, item3, item4))
@@ -35,9 +40,20 @@ class SearchSeededChannelWorkflowTest {
 
     @After
     fun tearDown() {
-        ChannelRegistry.clearCustomChannelsForTesting()
-        repository.close()
-        kotlinx.coroutines.Dispatchers.resetMain()
+        try {
+            if (::viewModel.isInitialized) {
+                viewModel.viewModelScope.cancel()
+            }
+            if (::repository.isInitialized) {
+                repository.close()
+            }
+            ChannelRegistry.clearCustomChannelsForTesting()
+            if (::testDispatcher.isInitialized) {
+                testDispatcher.scheduler.advanceUntilIdle()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

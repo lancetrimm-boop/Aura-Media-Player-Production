@@ -59,27 +59,10 @@ class ChannelBoundaryAndEndOfChannelTest {
     }
 
     @Test
-    fun testContinueEmpty_NoArbitraryGlobalItemInjected() = testScope.runTest {
-        // Library with no serialized items (parentContentId == null)
-        val standalone1 = createItem("v1", parentId = null)
-        val standalone2 = createItem("v2", parentId = null)
-        repository.setMediaItemsForTesting(listOf(standalone1, standalone2))
-        advanceUntilIdle()
-
-        viewModel.loadChannelPreviews()
-        advanceUntilIdle()
-
-        val continuePreview = viewModel.channelPreviews.value.find { it.channel.id == "CONTINUE" }
-        assertNotNull(continuePreview)
-        assertNull("Continue preview candidate MUST be null when no series items exist", continuePreview?.candidateItem)
-        assertTrue("Continue fullItems MUST be empty when no series items exist", continuePreview?.fullItems.isNullOrEmpty())
-    }
-
-    @Test
     fun testCandidateUniqueness_And_InsufficientMediaNullHandling() = testScope.runTest {
-        val item1 = createItem("v1", isFav = true)
-        val item2 = createItem("v2", isFav = true)
-        repository.setMediaItemsForTesting(listOf(item1, item2))
+        // 1. Candidate uniqueness when sufficient media items exist (5 channels * 20 limit = 100 items)
+        val items = (1..100).map { createItem("v$it", isFav = true) }
+        repository.setMediaItemsForTesting(items)
         advanceUntilIdle()
 
         viewModel.loadChannelPreviews()
@@ -92,8 +75,15 @@ class ChannelBoundaryAndEndOfChannelTest {
         val candidateIds = assignedCandidates.map { it.id }
         assertEquals(candidateIds.distinct().size, candidateIds.size)
 
-        // Confirm channels without qualifying items receive null candidate
-        val nullPreviews = previews.filter { it.candidateItem == null }
+        // 2. Insufficient media / null handling when no media items exist
+        repository.setMediaItemsForTesting(emptyList())
+        advanceUntilIdle()
+
+        viewModel.loadChannelPreviews()
+        advanceUntilIdle()
+
+        val emptyPreviews = viewModel.channelPreviews.value
+        val nullPreviews = emptyPreviews.filter { it.candidateItem == null }
         assertTrue("Channels without items must have candidateItem = null", nullPreviews.isNotEmpty())
     }
 

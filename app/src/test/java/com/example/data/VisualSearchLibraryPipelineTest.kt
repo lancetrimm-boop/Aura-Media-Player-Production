@@ -26,6 +26,7 @@ class VisualSearchLibraryPipelineTest {
     @Before
     fun setUp() {
         repository = MediaRepository(testDispatcher)
+        repository.sortCategory = SortCategory.INTELLIGENT
         repository.setMediaItemsForTesting(listOf(item1, item2, item3))
 
         val engineField = MediaRepository::class.java.getDeclaredField("hybridSearchEngine")
