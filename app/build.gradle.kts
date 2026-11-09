@@ -20,8 +20,8 @@ android {
     applicationId = "com.aistudio.auramediaplayer.v3.ppqtdt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "1.3"
+    versionCode = 11
+    versionName = "1.3.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     multiDexEnabled = true
@@ -46,7 +46,7 @@ android {
   productFlavors {
     create("consumer") {
       dimension = "edition"
-      buildConfigField("boolean", "ENABLE_DEVELOPER_TOOLS", "true")
+      buildConfigField("boolean", "ENABLE_DEVELOPER_TOOLS", "false")
       buildConfigField("String", "BUILD_FLAVOR_NAME", "\"consumer\"")
     }
     create("developer") {
