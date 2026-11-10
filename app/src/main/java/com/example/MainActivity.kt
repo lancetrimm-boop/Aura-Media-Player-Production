@@ -510,6 +510,19 @@ fun AuraMainContent(
     var showAuraMomentsSelection by remember { mutableStateOf(false) }
     var activeMomentsMode by remember { mutableStateOf<com.example.data.MomentsMode?>(null) }
 
+    var activeDeniedFeature by remember { mutableStateOf<com.example.data.entitlement.ProFeature?>(null) }
+    var denialQueue by remember { mutableStateOf<List<com.example.data.entitlement.ProFeature>>(emptyList()) }
+
+    LaunchedEffect(repository.entitlementRepository) {
+        repository.entitlementRepository?.accessDeniedEvents?.collect { feature ->
+            if (activeDeniedFeature == null) {
+                activeDeniedFeature = feature
+            } else if (activeDeniedFeature != feature && !denialQueue.contains(feature)) {
+                denialQueue = denialQueue + feature
+            }
+        }
+    }
+
     val onUnlockProPlan: (com.example.data.entitlement.SubscriptionType) -> Unit = { plan ->
         (context as? Activity)?.let { activity ->
             val billing = repository.billingManager
@@ -525,7 +538,9 @@ fun AuraMainContent(
             }
         }
     }
-    val onUnlockPro: () -> Unit = { onUnlockProPlan(com.example.data.entitlement.SubscriptionType.ANNUAL) }
+    val onUnlockPro: () -> Unit = {
+        activeDeniedFeature = com.example.data.entitlement.ProFeature.ADVANCED_HYBRID_SEARCH
+    }
 
     if (showExitDialog) {
         AlertDialog(
@@ -567,19 +582,6 @@ fun AuraMainContent(
             },
             containerColor = AuraCrispWhite
         )
-    }
-
-    var activeDeniedFeature by remember { mutableStateOf<com.example.data.entitlement.ProFeature?>(null) }
-    var denialQueue by remember { mutableStateOf<List<com.example.data.entitlement.ProFeature>>(emptyList()) }
-
-    LaunchedEffect(repository.entitlementRepository) {
-        repository.entitlementRepository?.accessDeniedEvents?.collect { feature ->
-            if (activeDeniedFeature == null) {
-                activeDeniedFeature = feature
-            } else if (activeDeniedFeature != feature && !denialQueue.contains(feature)) {
-                denialQueue = denialQueue + feature
-            }
-        }
     }
 
     if (activeDeniedFeature != null) {
