@@ -569,6 +569,41 @@ fun AuraMainContent(
         )
     }
 
+    var activeDeniedFeature by remember { mutableStateOf<com.example.data.entitlement.ProFeature?>(null) }
+    var denialQueue by remember { mutableStateOf<List<com.example.data.entitlement.ProFeature>>(emptyList()) }
+
+    LaunchedEffect(repository.entitlementRepository) {
+        repository.entitlementRepository?.accessDeniedEvents?.collect { feature ->
+            if (activeDeniedFeature == null) {
+                activeDeniedFeature = feature
+            } else if (activeDeniedFeature != feature && !denialQueue.contains(feature)) {
+                denialQueue = denialQueue + feature
+            }
+        }
+    }
+
+    if (activeDeniedFeature != null) {
+        com.example.ui.components.AuraProLockScreen(
+            featureName = activeDeniedFeature!!.displayName,
+            monthlyProductDetails = repository.billingManager?.monthlyProductDetails?.collectAsStateWithLifecycle()?.value,
+            annualProductDetails = repository.billingManager?.annualProductDetails?.collectAsStateWithLifecycle()?.value,
+            onBack = {
+                if (denialQueue.isNotEmpty()) {
+                    activeDeniedFeature = denialQueue.first()
+                    denialQueue = denialQueue.drop(1)
+                } else {
+                    activeDeniedFeature = null
+                }
+            },
+            onRestorePurchases = {
+                repository.billingManager?.restorePurchases()
+            },
+            onSubscribe = { plan ->
+                onUnlockProPlan(plan)
+            }
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
@@ -1030,6 +1065,7 @@ fun AuraMainContent(
                         NavDestination.PROFILE.route -> {
                             ProfileScreen(
                                 repository = repository,
+                                onUnlockPro = onUnlockPro,
                                 onNavigateToFavorites = {
                                     currentRoute = NavDestination.FAVORITES.route
                                 },

@@ -460,12 +460,16 @@ fun ProfileScreen(
     onNavigateToDiagnostics: () -> Unit,
     onLaunchAuraMoments: () -> Unit,
     onMediaSelect: (MediaItem, List<MediaItem>) -> Unit,
+    onUnlockPro: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tasteDNA by repository.tasteDNA.collectAsStateWithLifecycle()
     val preferenceProfile by repository.preferenceProfile.collectAsStateWithLifecycle()
     val discoveryPolicy by repository.discoveryPolicy.collectAsStateWithLifecycle()
     val consentState by repository.consentState.collectAsStateWithLifecycle()
+    val entitlementRepo = repository.entitlementRepository
+    val proState = entitlementRepo?.proState?.collectAsStateWithLifecycle()?.value ?: com.example.data.entitlement.ProState.Free
+    val isPro = proState.isPro
     val context = LocalContext.current
 
     val dashboardViewModel: IntelligenceDashboardViewModel = viewModel(
@@ -517,6 +521,10 @@ fun ProfileScreen(
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState())
                         ) {
+                            // Aura Pro Subscription Status Card
+                            SubscriptionStatusCard(isPro = isPro, onUnlockPro = onUnlockPro)
+                            Spacer(modifier = Modifier.height(24.dp))
+
                             // Smart Cleanup Entry Point
                             Surface(
                                 modifier = Modifier
@@ -739,6 +747,10 @@ fun ProfileScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = AuraSpacing.M, vertical = AuraSpacing.XS)
                     ) {
+                        // Aura Pro Subscription Status Card
+                        SubscriptionStatusCard(isPro = isPro, onUnlockPro = onUnlockPro)
+                        Spacer(modifier = Modifier.height(AuraSpacing.L))
+
                         // Smart Cleanup Entry Point
                         Surface(
                             modifier = Modifier
@@ -1267,3 +1279,44 @@ private fun SettingsClickRow(
         )
     }
 }
+
+@Composable
+private fun SubscriptionStatusCard(isPro: Boolean, onUnlockPro: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp)),
+        color = if (isPro) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (isPro) Color(0xFF4ADE80) else MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(20.dp).fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isPro) "Aura Pro Active" else "Free Tier",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = if (isPro) Color(0xFF2E7D32) else AuraMidnight
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isPro) "All AI features and automation enabled" else "Upgrade to unlock advanced AI search & cleanup",
+                    fontSize = 12.sp,
+                    color = AuraSlate
+                )
+            }
+            if (!isPro) {
+                Button(
+                    onClick = onUnlockPro,
+                    colors = ButtonDefaults.buttonColors(containerColor = AuraPurple)
+                ) {
+                    Text("Upgrade", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+

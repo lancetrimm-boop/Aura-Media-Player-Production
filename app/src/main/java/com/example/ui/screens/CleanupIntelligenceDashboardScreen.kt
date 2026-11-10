@@ -16,6 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.theme.AuraMidnight
+import com.example.ui.theme.AuraSlate
 import com.example.data.cleanup.CleanupCategory
 import com.example.data.cleanup.CleanupRecommendation
 import com.example.data.MediaItem
@@ -57,6 +60,39 @@ fun CleanupIntelligenceDashboardScreen(
         if (uiState.isLoading) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = AuraPurple)
+            }
+        } else if (uiState.isLocked) {
+            Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked",
+                        tint = AuraPurple,
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Text(
+                        text = "Cleanup Automation is an Aura Pro Feature",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        textAlign = TextAlign.Center,
+                        color = AuraMidnight
+                    )
+                    Text(
+                        text = "Upgrade to Aura Pro to unlock automated duplicate and junk file cleanup.",
+                        fontSize = 14.sp,
+                        color = AuraSlate,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = onUnlockPro,
+                        colors = ButtonDefaults.buttonColors(containerColor = AuraPurple)
+                    ) {
+                        Text("Unlock Aura Pro", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         } else {
             LazyColumn(

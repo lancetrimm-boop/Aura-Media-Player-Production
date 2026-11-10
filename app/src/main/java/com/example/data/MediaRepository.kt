@@ -2072,6 +2072,19 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     suspend fun convertMediaItem(context: Context, itemId: String, deleteOriginalAfter: Boolean = false, onProgress: ((Int) -> Unit)? = null): ConversionResult { val item = getMediaItemById(itemId) ?: return ConversionResult(false, null, null, "Not found"); return AuraMediaConverter.convertToUniversalFormat(context, item, deleteOriginalAfter, onProgress).also { if (it.isSuccess && it.updatedItem != null) { val updated = it.updatedItem!!; updateMediaItemsState { list -> list.map { if (it.id == itemId) updated else it } }; database?.mediaDao()?.update(updated.toEntity()) } } }
     
     suspend fun getSimilarMedia(item: MediaItem, requestId: String = "NONE"): IntelligenceResponse {
+        val isEntitled = entitlementRepository?.isFeatureAvailable(
+            com.example.data.entitlement.ProFeature.ITERATIVE_VISUAL_SEARCH
+        ) == true
+        if (!isEntitled) {
+            return IntelligenceResponse(
+                requestId = requestId,
+                mode = IntelligenceMode.SIMILAR,
+                candidates = emptyList(),
+                latencyMs = 0,
+                isSuccess = false,
+                errorMessage = "Pro feature Iterative Visual Search locked"
+            )
+        }
         _isForegroundVisualQueryActive.value = true
         return try {
             val isVideo = item.mediaType.equals("VIDEO", ignoreCase = true) || item.mediaType.equals("MOVIE", ignoreCase = true) || item.mediaType.startsWith("VIDEO", ignoreCase = true) || item.mediaType.startsWith("MOVIE", ignoreCase = true)
