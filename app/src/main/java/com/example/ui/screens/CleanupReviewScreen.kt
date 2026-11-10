@@ -195,6 +195,7 @@ private fun CategoryTabs(
                 CleanupCategory.UNPLAYABLE_FILES -> "UNPLAYABLE"
                 CleanupCategory.SPACE_HOGS -> "SPACE HOGS"
                 CleanupCategory.REDUNDANT -> "REDUNDANT"
+                CleanupCategory.UNUSED_MEDIA -> "UNUSED"
                 CleanupCategory.NONE -> ""
             }
             CategoryChip(

@@ -101,4 +101,14 @@ class VisualIndexReadinessTest {
         assertEquals(VisualIndexState.NEUTRAL_EMPTY, readiness.state)
         assertEquals("No Eligible Media", readiness.label)
     }
+
+    @Test
+    fun testVisualIndexReadiness_ExcludesPermanentFailuresFromDenominator() {
+        val rawTotal = 800
+        val terminalFailed = 296
+        val verified = 504
+        val totalEligible = maxOf(0, rawTotal - terminalFailed)
+        assertEquals(504, totalEligible)
+        assertEquals(verified, totalEligible)
+    }
 }

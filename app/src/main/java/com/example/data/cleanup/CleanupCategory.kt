@@ -5,5 +5,6 @@ enum class CleanupCategory {
     UNPLAYABLE_FILES,
     SPACE_HOGS,
     REDUNDANT,
+    UNUSED_MEDIA,
     NONE
 }

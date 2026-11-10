@@ -95,8 +95,7 @@ interface MediaDao {
               SELECT 1 FROM semantic_representations s
               WHERE s.mediaId = media_items.id
                 AND s.representationType = 'VISUAL'
-                AND s.modelId = 'mobileclip-s0'
-                AND s.dimensionality = 512
+                AND s.dimensionality >= 512
                 AND length(s.vectorData) >= 512
           )
     """)

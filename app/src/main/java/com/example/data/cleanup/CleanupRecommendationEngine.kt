@@ -57,7 +57,7 @@ object CleanupRecommendationEngine {
                     reasons.contains(CleanupReason.LOW_USER_RATING)
 
             // Centralized Category Precedence:
-            // UNPLAYABLE_FILES > REDUNDANT > SPACE_HOGS > DELETE_RECOMMENDATIONS
+            // UNPLAYABLE_FILES > REDUNDANT > SPACE_HOGS > UNUSED_MEDIA > DELETE_RECOMMENDATIONS
             val category = when {
                 unplayableMediaIds.contains(result.mediaId) -> {
                     reasons.add(CleanupReason.UNPLAYABLE_MEDIA)
@@ -70,6 +70,10 @@ object CleanupRecommendationEngine {
                 metadata.sizeBytes >= 500 * 1024 * 1024L -> {
                     reasons.add(CleanupReason.LARGE_FILE_SIZE)
                     CleanupCategory.SPACE_HOGS
+                }
+                !metadata.isFavorite && (System.currentTimeMillis() - metadata.dateAdded > 180L * 24 * 60 * 60 * 1000L) && metadata.viewCount == 0 && result.keepScore < 0.40f -> {
+                    reasons.add(CleanupReason.STALE_MEDIA)
+                    CleanupCategory.UNUSED_MEDIA
                 }
                 !metadata.isFavorite && hasExplicitNegativeUserSignal && result.keepScore < 0.50f -> {
                     CleanupCategory.DELETE_RECOMMENDATIONS
@@ -130,6 +134,7 @@ object CleanupRecommendationEngine {
                 val valueFactor = 1.0f - result.keepScore
                 ((sizeFactor + valueFactor) / 2.0f).coerceIn(0.6f, 1.0f)
             }
+            CleanupCategory.UNUSED_MEDIA -> (0.5f + (0.40f - result.keepScore)).coerceIn(0.5f, 0.85f)
             CleanupCategory.DELETE_RECOMMENDATIONS -> (1.0f - result.keepScore).coerceIn(0.5f, 0.95f)
             CleanupCategory.NONE -> 0f
         }
@@ -144,6 +149,7 @@ object CleanupRecommendationEngine {
             CleanupCategory.UNPLAYABLE_FILES -> "Confirmed playback failure — file may not play normally"
             CleanupCategory.REDUNDANT -> "Duplicate of another item"
             CleanupCategory.SPACE_HOGS -> "Large file — ${formatSize(metadata.sizeBytes)}"
+            CleanupCategory.UNUSED_MEDIA -> "Unused for over 6 months with zero views or plays"
             CleanupCategory.DELETE_RECOMMENDATIONS -> {
                 when {
                     result.reasons.contains(CleanupReason.REPEATED_SKIP) -> "Repeatedly skipped"

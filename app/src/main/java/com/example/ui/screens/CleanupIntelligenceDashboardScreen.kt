@@ -185,6 +185,9 @@ private fun CategoryBreakdownSection(uiState: CleanupIntelligenceUiState) {
             CategorySmallCard("Space Hogs", uiState.spaceHogCount, Modifier.weight(1f))
             CategorySmallCard("Redundant", uiState.redundantCount, Modifier.weight(1f))
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CategorySmallCard("Unused Media", uiState.unusedMediaCount, Modifier.weight(1f))
+        }
     }
 }
 

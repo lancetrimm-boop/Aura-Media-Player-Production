@@ -572,11 +572,8 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     } catch (e: Exception) {
                         Log.e("MediaRepository", "Error during visual index auto-healing", e)
                     }
-                    try {
-                        db.mediaDao().markUnextractableMediaAsTerminal()
-                    } catch (e: Exception) {
-                        Log.w("MediaRepository", "Failed to mark unextractable media as terminal", e)
-                    }
+                    // Startup indexing failure count protection: do not aggressively mark unindexed media as terminal.
+                    // Runtime failure handling via recordEnrichmentFailure() manages genuine extraction/inference failures.
                     launch { 
                         backfillSemantics()
                         try { 
@@ -2625,13 +2622,14 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     .combine(visibleMediaItems) { rawVerifiedCount, visibleItems ->
                         val metrics = try { db.mediaDao().getEnrichmentMetrics() } catch (_: Exception) { null }
                         val verifiedCount = maxOf(rawVerifiedCount, metrics?.visualCount ?: 0)
-                        val totalEligible = metrics?.totalEligible ?: visibleItems.size
+                        val rawTotalEligible = metrics?.totalEligible ?: visibleItems.size
                         val terminalFailedCount = metrics?.terminalFailedCount ?: 0
-                        val pendingCount = maxOf(0, totalEligible - verifiedCount - terminalFailedCount)
+                        val totalEligible = maxOf(0, rawTotalEligible - terminalFailedCount)
+                        val pendingCount = maxOf(0, totalEligible - verifiedCount)
                         val failedCount = metrics?.failedCount ?: 0
                         val isProviderReady = mobileCLIPProvider?.isReady() == true
 
-                        val isCompleteWithFailures = (pendingCount == 0) && (verifiedCount + terminalFailedCount >= totalEligible) && totalEligible > 0 && verifiedCount > 0
+                        val isCompleteWithFailures = (pendingCount == 0) && (verifiedCount >= totalEligible) && totalEligible > 0 && verifiedCount > 0
 
                         val st = when {
                             totalEligible == 0 -> VisualIndexState.NEUTRAL_EMPTY
