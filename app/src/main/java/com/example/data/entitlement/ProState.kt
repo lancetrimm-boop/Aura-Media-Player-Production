@@ -28,18 +28,20 @@ sealed class ProState {
      * @param purchaseToken Optional token from Google Play for verification.
      * @param subscriptionType Type of subscription (Monthly, Annual, Trial).
      * @param expiresAtMillis Expiration timestamp if applicable.
+     * @param isVerified Whether Google Play Billing has verified this active subscription.
      */
     data class Pro(
         val purchaseToken: String? = null,
         val subscriptionType: SubscriptionType = SubscriptionType.MONTHLY,
-        val expiresAtMillis: Long = 0L
+        val expiresAtMillis: Long = 0L,
+        val isVerified: Boolean = false
     ) : ProState()
 
     /**
-     * Direct check for Pro entitlement.
+     * Direct check for Pro entitlement. Only verified subscriptions grant access.
      */
     val isPro: Boolean
-        get() = this is Pro
+        get() = this is Pro && isVerified
 
     /**
      * Indicates if the state has moved beyond the initial Unknown phase.

@@ -555,20 +555,9 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     _databaseState.value = DatabaseState.READY
                     startDatabaseObservers(db)
                     try {
-                        val libPrefs = libraryPreferences
-                        if (libPrefs != null && libPrefs.getVisualIndexPipelineVersion() < 2) {
-                            try {
-                                val samplePhoto = db.mediaDao().getNextEnrichmentBatch(1).firstOrNull()
-                                if (samplePhoto != null && samplePhoto.uriPath.isNotBlank()) {
-                                    val decoded = com.example.util.MediaThumbnailFetcher.loadFullImageForEmbedding(context, samplePhoto.uriPath)
-                                    Log.i("MediaRepository", "Gate 1 sample decode check: success=${decoded != null}")
-                                    if (decoded != null && !decoded.isRecycled) decoded.recycle()
-                                }
-                            } catch (_: Exception) {}
-                            db.mediaDao().autoHealStrandedEnrichment()
-                            libPrefs.setVisualIndexPipelineVersion(2)
-                            Log.i("MediaRepository", "Auto-healed stranded visual index records to pipeline version 2")
-                        }
+                        db.mediaDao().autoHealStrandedEnrichment()
+                        db.mediaDao().recoverStuckEnrichment()
+                        Log.i("MediaRepository", "Auto-healed stranded visual index records on startup")
                     } catch (e: Exception) {
                         Log.e("MediaRepository", "Error during visual index auto-healing", e)
                     }

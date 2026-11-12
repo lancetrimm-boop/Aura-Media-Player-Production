@@ -35,15 +35,15 @@ class EntitlementRepository(
 
     /**
      * Loads local entitlement state.
-     * Restores persisted Pro status without demoting to Free.
+     * Restores persisted Pro status as unverified until Google Play Billing reconciles it.
      */
     private fun loadLocalEntitlement() {
         scope.launch {
             try {
                 val pref = preferenceDao.getPreference(PREF_KEY_STATUS)
                 if (pref?.value == "PRO") {
-                    _proState.value = ProState.Pro()
-                    Log.i(TAG, "Local entitlement loaded: Pro state restored.")
+                    _proState.value = ProState.Pro(isVerified = false)
+                    Log.i(TAG, "Local entitlement loaded: Unverified Pro state cached for startup reconciliation.")
                 } else {
                     _proState.value = ProState.Free
                     Log.d(TAG, "Local entitlement loaded: Free tier enforced.")
@@ -63,10 +63,11 @@ class EntitlementRepository(
         isPro: Boolean,
         purchaseToken: String? = null,
         subscriptionType: SubscriptionType = SubscriptionType.MONTHLY,
-        expiresAtMillis: Long = 0L
+        expiresAtMillis: Long = 0L,
+        isVerified: Boolean = true
     ) {
         val newState = if (isPro) {
-            ProState.Pro(purchaseToken, subscriptionType, expiresAtMillis)
+            ProState.Pro(purchaseToken, subscriptionType, expiresAtMillis, isVerified = isVerified)
         } else {
             ProState.Free
         }
@@ -84,6 +85,7 @@ class EntitlementRepository(
 
     /**
      * Centralized access decision for Pro features.
+     * Requires a verified Pro entitlement.
      * If access is denied, a [ProFeature] event is emitted to trigger the paywall.
      */
     fun isFeatureAvailable(feature: ProFeature): Boolean {

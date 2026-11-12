@@ -124,4 +124,17 @@ class RecoveryQueryRegressionTest {
         assertEquals("PENDING", targetStatus)
         assertEquals(0, targetFailureCount)
     }
+
+    @Test
+    fun `test 11 - repeated recovery attempts do not damage already completed enrichment`() {
+        val completedItemHasRepresentation = true
+        val isEligible = isEligibleForAutoHeal(
+            isDeleted = false,
+            compatibilityStatus = "PLAYABLE",
+            enrichmentStatus = "COMPLETE",
+            failureCount = 0,
+            hasValidVisualRepresentation = completedItemHasRepresentation
+        )
+        assertFalse("Already completed enrichment must not be damaged by repeated recovery passes", isEligible)
+    }
 }
