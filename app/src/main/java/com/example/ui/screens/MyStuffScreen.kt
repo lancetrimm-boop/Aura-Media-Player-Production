@@ -49,6 +49,7 @@ fun MyStuffScreen(
     onCollectionSelect: (MediaItem, List<MediaItem>) -> Unit,
     onFavoriteToggle: (String) -> Unit,
     onSearch: (String) -> Unit,
+    onUnlockPro: () -> Unit = {},
     initialTab: MyStuffTab = MyStuffTab.PROFILE,
     modifier: Modifier = Modifier
 ) {
@@ -281,7 +282,8 @@ fun MyStuffScreen(
                         onNavigateToPrivacyPolicy = onNavigateToPrivacyPolicy,
                         onNavigateToDiagnostics = onNavigateToDiagnostics,
                         onLaunchAuraMoments = onLaunchAuraMoments,
-                        onMediaSelect = onMediaSelect
+                        onMediaSelect = onMediaSelect,
+                        onUnlockPro = onUnlockPro
                     )
                 }
                 MyStuffTab.COLLECTIONS -> {

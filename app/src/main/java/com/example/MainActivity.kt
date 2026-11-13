@@ -923,6 +923,7 @@ fun AuraMainContent(
                                 mediaItems = mediaItems,
                                 themeMode = themeMode,
                                 onThemeModeChange = onThemeModeChange,
+                                onUnlockPro = onUnlockPro,
                                 onNavigateToFavorites = {
                                     currentRoute = NavDestination.FAVORITES.route
                                 },

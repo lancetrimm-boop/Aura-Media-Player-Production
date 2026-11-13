@@ -743,7 +743,7 @@ fun ProfileScreen(
                     // Portrait Layout (New Hierarchy)
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = AuraSpacing.M, vertical = AuraSpacing.XS)
                     ) {
