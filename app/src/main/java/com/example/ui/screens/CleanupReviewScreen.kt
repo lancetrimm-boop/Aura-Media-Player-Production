@@ -72,7 +72,7 @@ fun CleanupReviewScreen(
                 CircularProgressIndicator(color = DiscoveryViolet)
             }
         } else if (uiState.recommendations.isEmpty()) {
-            EmptyCleanupView(padding)
+            EmptyCleanupView(padding, uiState.isIndexing, uiState.indexingLabel)
         } else {
             Column(modifier = Modifier.padding(padding)) {
                 HeaderSection(uiState)
@@ -365,11 +365,20 @@ private fun BulkActionSurface(
 }
 
 @Composable
-private fun EmptyCleanupView(padding: PaddingValues) {
+private fun EmptyCleanupView(padding: PaddingValues, isIndexing: Boolean, indexingLabel: String) {
     Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Your library looks healthy", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AuraMidnight)
-            Text("Aura hasn't found any cleanup recommendations yet.", color = AuraMutedSlate)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+            if (isIndexing) {
+                Text("Smart Cleanup Indexing in Progress", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AuraPurple, textAlign = TextAlign.Center)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(indexingLabel, fontSize = 14.sp, color = AuraOnSurfaceVariant, textAlign = TextAlign.Center)
+                Spacer(modifier = Modifier.height(16.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(0.8f), color = DiscoveryViolet)
+            } else {
+                Text("Your library looks healthy", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AuraMidnight)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Aura hasn't found any cleanup recommendations yet.", color = AuraMutedSlate, textAlign = TextAlign.Center)
+            }
         }
     }
 }

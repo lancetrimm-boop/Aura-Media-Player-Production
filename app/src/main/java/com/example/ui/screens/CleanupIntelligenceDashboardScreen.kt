@@ -120,9 +120,25 @@ fun CleanupIntelligenceDashboardScreen(
                     Text("Lowest Keep Score Media", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AuraOnSurface)
                 }
                 
-                if (uiState.lowestScoreItems.isEmpty()) {
+                if (uiState.isIndexing) {
                     item {
-                        Text("No cleanup recommendations found.", color = AuraOnSurfaceVariant)
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            colors = CardDefaults.cardColors(containerColor = AuraSurface),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text("Smart Cleanup Indexing in Progress", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AuraPurple)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(uiState.indexingLabel, fontSize = 13.sp, color = AuraOnSurfaceVariant)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AuraPurple)
+                            }
+                        }
+                    }
+                } else if (uiState.lowestScoreItems.isEmpty()) {
+                    item {
+                        Text("Your library looks healthy. Aura hasn't found any cleanup recommendations yet.", color = AuraOnSurfaceVariant)
                     }
                 } else {
                     items(uiState.lowestScoreItems) { rec ->

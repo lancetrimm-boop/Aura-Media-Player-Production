@@ -15,6 +15,8 @@ data class CleanupReviewUiState(
     val selectedIds: Set<String> = emptySet(),
     val isLoading: Boolean = true,
     val isLocked: Boolean = false,
+    val isIndexing: Boolean = false,
+    val indexingLabel: String = "",
     val isDeleting: Boolean = false,
     val requiresInternalConfirmation: Boolean = false,
     val storageRecoveryEstimate: Long = 0L,
@@ -49,12 +51,25 @@ class CleanupReviewViewModel(
 
     init {
         viewModelScope.launch {
+            val readinessFlow = repository.observeVisualIndexReadiness()
             kotlinx.coroutines.flow.combine(
                 repository.databaseState,
                 repository.mediaItems,
                 diagnosticMediaStore.ineligibleItems,
-                entitlementRepository.proState
-            ) { dbState, _, _, proState ->
+                entitlementRepository.proState,
+                readinessFlow
+            ) { dbState, _, _, proState, readiness ->
+                val metrics = try { repository.getDatabase()?.mediaDao()?.getEnrichmentMetrics() } catch (_: Exception) { null }
+                val textPending = metrics?.let { it.totalEligible - it.textCount } ?: 0
+                val isIndexing = readiness.pendingCount > 0 || textPending > 0 || !readiness.isModelReady
+                val indexLbl = when {
+                    readiness.pendingCount > 0 -> readiness.label
+                    textPending > 0 -> "Semantic Indexing: ${metrics?.textCount ?: 0} / ${metrics?.totalEligible ?: 0} processed"
+                    else -> "Preparing Smart Cleanup..."
+                }
+
+                _uiState.update { it.copy(isIndexing = isIndexing, indexingLabel = indexLbl) }
+
                 Pair(dbState, proState)
             }.collect { (dbState, proState) ->
                 if (dbState != com.example.data.DatabaseState.READY) {

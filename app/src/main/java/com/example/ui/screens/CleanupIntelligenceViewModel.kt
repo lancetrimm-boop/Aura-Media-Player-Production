@@ -25,6 +25,8 @@ data class CleanupIntelligenceUiState(
     val highestScoreItems: List<MediaItem> = emptyList(),
     val isLoading: Boolean = true,
     val isLocked: Boolean = false,
+    val isIndexing: Boolean = false,
+    val indexingLabel: String = "",
     val currentSort: CleanupSort = CleanupSort.LOWEST_KEEP_SCORE
 )
 
@@ -49,14 +51,27 @@ class CleanupIntelligenceViewModel(
             val dbStateFlow = repository.databaseState ?: kotlinx.coroutines.flow.flowOf(com.example.data.DatabaseState.READY)
             val mediaItemsFlow = repository.mediaItems ?: kotlinx.coroutines.flow.flowOf(emptyList())
             val proStateFlow = entitlementRepository.proState ?: kotlinx.coroutines.flow.flowOf(com.example.data.entitlement.ProState.Free)
+            val readinessFlow = repository.observeVisualIndexReadiness()
 
             kotlinx.coroutines.flow.combine(
                 dbStateFlow,
                 mediaItemsFlow,
-                proStateFlow
-            ) { dbState, items, proState ->
-                Triple(dbState, items, proState)
-            }.collect { (dbState, _, proState) ->
+                proStateFlow,
+                readinessFlow
+            ) { dbState, _, proState, readiness ->
+                val metrics = try { repository.getDatabase()?.mediaDao()?.getEnrichmentMetrics() } catch (_: Exception) { null }
+                val textPending = metrics?.let { it.totalEligible - it.textCount } ?: 0
+                val isIndexing = readiness.pendingCount > 0 || textPending > 0 || !readiness.isModelReady
+                val indexLbl = when {
+                    readiness.pendingCount > 0 -> readiness.label
+                    textPending > 0 -> "Semantic Indexing: ${metrics?.textCount ?: 0} / ${metrics?.totalEligible ?: 0} processed"
+                    else -> "Preparing Smart Cleanup..."
+                }
+
+                _uiState.update { it.copy(isIndexing = isIndexing, indexingLabel = indexLbl) }
+
+                Triple(dbState, proState, isIndexing)
+            }.collect { (dbState, proState, isIndexing) ->
                 if (dbState != com.example.data.DatabaseState.READY) {
                     _uiState.update { it.copy(isLoading = true, isLocked = false) }
                 } else if (!proState.isPro) {
