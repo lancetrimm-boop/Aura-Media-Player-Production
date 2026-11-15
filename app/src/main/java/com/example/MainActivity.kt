@@ -152,11 +152,23 @@ fun AuraApp(
 
     when (databaseState) {
         DatabaseState.READY -> {
-            AuraMainContent(
-                repository = repository,
-                themeMode = themeMode,
-                onThemeModeChange = onThemeModeChange
-            )
+            val libPrefs = repository.libraryPreferences
+            var showOnboarding by remember { mutableStateOf(libPrefs?.isOnboardingCompleted() == false) }
+
+            if (showOnboarding) {
+                com.example.ui.components.AuraOnboardingScreen(
+                    onGetStarted = {
+                        libPrefs?.setOnboardingCompleted(true)
+                        showOnboarding = false
+                    }
+                )
+            } else {
+                AuraMainContent(
+                    repository = repository,
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange
+                )
+            }
         }
         DatabaseState.INITIALIZING, DatabaseState.VERIFYING, DatabaseState.TRANSITIONING, DatabaseState.TRANSITION_REQUIRED -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -527,7 +539,25 @@ fun AuraMainContent(
         (context as? Activity)?.let { activity ->
             val billing = repository.billingManager
             if (billing != null && billing.isReady()) {
-                billing.launchSubscriptionPurchaseFlowForType(activity, plan)
+                when (val launchResult = billing.launchSubscriptionPurchaseFlowForType(activity, plan)) {
+                    is com.example.data.billing.BillingLaunchResult.Success -> {
+                        if (launchResult.billingResult.responseCode != com.android.billingclient.api.BillingClient.BillingResponseCode.OK) {
+                            Toast.makeText(context, "Unable to launch purchase flow. Please try again.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    is com.example.data.billing.BillingLaunchResult.BillingNotReady -> {
+                        Toast.makeText(context, launchResult.message, Toast.LENGTH_SHORT).show()
+                    }
+                    is com.example.data.billing.BillingLaunchResult.ProductDetailsLoading -> {
+                        Toast.makeText(context, launchResult.message, Toast.LENGTH_SHORT).show()
+                    }
+                    is com.example.data.billing.BillingLaunchResult.OfferTokenUnavailable -> {
+                        Toast.makeText(context, launchResult.message, Toast.LENGTH_SHORT).show()
+                    }
+                    is com.example.data.billing.BillingLaunchResult.LaunchFailed -> {
+                        Toast.makeText(context, "Unable to start subscription. Please try again.", Toast.LENGTH_SHORT).show()
+                    }
+                }
             } else if (com.example.BuildConfig.ENABLE_DEVELOPER_TOOLS) {
                 (activity as? androidx.activity.ComponentActivity)?.lifecycleScope?.launch {
                     repository.entitlementRepository?.updateEntitlement(true, subscriptionType = plan)
@@ -713,7 +743,7 @@ fun AuraMainContent(
                     item = currentSelectedItem,
                     repository = repository,
                     onBack = {
-                        repository.clearPlaylist()
+                        repository.popPlaylistOrClear()
                     },
                     onFavoriteToggle = { id -> repository.toggleFavorite(id) },
                     onNext = { repository.nextPlaylistItem() },

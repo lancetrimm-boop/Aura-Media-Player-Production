@@ -100,6 +100,56 @@ fun CleanupIntelligenceDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
+                val isFailed = uiState.readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE || uiState.failedCount > 0
+                if (uiState.isIndexing || isFailed) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = AuraSurface),
+                            shape = RoundedCornerShape(16.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (isFailed) Color.Red.copy(alpha = 0.5f) else AuraPurple.copy(alpha = 0.3f)
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isFailed) "Smart Cleanup Indexing Incomplete" else "Smart Cleanup Indexing in Progress",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = if (isFailed) Color.Red else AuraPurple
+                                    )
+                                    if (uiState.isRetryingIndex) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = AuraPurple, strokeWidth = 2.dp)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(uiState.indexingLabel, fontSize = 13.sp, color = AuraOnSurfaceVariant)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = if (isFailed) Color.Red else AuraPurple
+                                )
+                                if (isFailed) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Button(
+                                        onClick = { viewModel.retryIndexing() },
+                                        enabled = !uiState.isRetryingIndex,
+                                        colors = ButtonDefaults.buttonColors(containerColor = AuraPurple)
+                                    ) {
+                                        Text(if (uiState.isRetryingIndex) "Retrying..." else "Retry Indexing", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Section 1: Summary Card
                 item {
                     SummaryCard(uiState)
@@ -120,23 +170,7 @@ fun CleanupIntelligenceDashboardScreen(
                     Text("Lowest Keep Score Media", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AuraOnSurface)
                 }
                 
-                if (uiState.isIndexing) {
-                    item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            colors = CardDefaults.cardColors(containerColor = AuraSurface),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text("Smart Cleanup Indexing in Progress", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AuraPurple)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(uiState.indexingLabel, fontSize = 13.sp, color = AuraOnSurfaceVariant)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AuraPurple)
-                            }
-                        }
-                    }
-                } else if (uiState.lowestScoreItems.isEmpty()) {
+                if (uiState.lowestScoreItems.isEmpty()) {
                     item {
                         Text("Your library looks healthy. Aura hasn't found any cleanup recommendations yet.", color = AuraOnSurfaceVariant)
                     }

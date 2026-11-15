@@ -26,7 +26,10 @@ import com.example.ui.theme.AuraSpacing
 fun LibraryReadinessBar(
     mediaItems: List<MediaItem>,
     scanProgress: ScanProgressState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    readiness: com.example.data.VisualIndexReadiness? = null,
+    onRetryIndexing: (() -> Unit)? = null,
+    isRetrying: Boolean = false
 ) {
     val total = mediaItems.size
     val playable = mediaItems.count {
@@ -45,7 +48,9 @@ fun LibraryReadinessBar(
         "Scanning $done / $goal"
     } else null
 
-    if (total == 0 && !scanning) return
+    val isFailed = readiness?.state == com.example.data.VisualIndexState.RED_INCOMPLETE || (readiness?.failedCount ?: 0) > 0
+
+    if (total == 0 && !scanning && !isFailed) return
 
     val embedFraction = if (playable > 0) embedded.toFloat() / playable.toFloat() else 0f
 
@@ -55,7 +60,7 @@ fun LibraryReadinessBar(
             .padding(horizontal = AuraSpacing.M, vertical = AuraSpacing.XXS),
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(10.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, AuraSubtleBorder)
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (isFailed) androidx.compose.ui.graphics.Color.Red.copy(alpha = 0.5f) else AuraSubtleBorder)
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(
@@ -64,26 +69,46 @@ fun LibraryReadinessBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = buildString {
-                        append("$total in library")
-                        append(" · $playable playable")
-                        append(" · $embedded embedded")
-                        if (scanLabel != null) append(" · $scanLabel")
+                    text = if (isFailed && readiness?.label != null) {
+                        readiness.label
+                    } else {
+                        buildString {
+                            append("$total in library")
+                            append(" · $playable playable")
+                            append(" · $embedded embedded")
+                            if (scanLabel != null) append(" · $scanLabel")
+                        }
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                    color = if (isFailed) androidx.compose.ui.graphics.Color.Red else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    modifier = Modifier.weight(1f)
                 )
+
+                if (isFailed && onRetryIndexing != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (!isRetrying) onRetryIndexing() },
+                        enabled = !isRetrying,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = if (isRetrying) "Retrying..." else "Retry Indexing",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AuraPurple
+                        )
+                    }
+                }
             }
-            if (playable > 0 && (embedded < playable || scanning)) {
+            if (playable > 0 && (embedded < playable || scanning || isFailed)) {
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { embedFraction.coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp),
-                    color = AuraPurple,
+                    color = if (isFailed) androidx.compose.ui.graphics.Color.Red else AuraPurple,
                     trackColor = AuraPurple.copy(alpha = 0.15f),
                 )
             }

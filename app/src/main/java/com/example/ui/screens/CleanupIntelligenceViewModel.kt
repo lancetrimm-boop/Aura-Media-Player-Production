@@ -27,6 +27,9 @@ data class CleanupIntelligenceUiState(
     val isLocked: Boolean = false,
     val isIndexing: Boolean = false,
     val indexingLabel: String = "",
+    val failedCount: Int = 0,
+    val readinessState: com.example.data.VisualIndexState = com.example.data.VisualIndexState.GREEN_READY,
+    val isRetryingIndex: Boolean = false,
     val currentSort: CleanupSort = CleanupSort.LOWEST_KEEP_SCORE
 )
 
@@ -61,14 +64,22 @@ class CleanupIntelligenceViewModel(
             ) { dbState, _, proState, readiness ->
                 val metrics = try { repository.getDatabase()?.mediaDao()?.getEnrichmentMetrics() } catch (_: Exception) { null }
                 val textPending = metrics?.let { it.totalEligible - it.textCount } ?: 0
-                val isIndexing = readiness.pendingCount > 0 || textPending > 0 || !readiness.isModelReady
+                val failedCount = readiness.failedCount
+                val readinessState = readiness.state
+                val isIndexing = readiness.pendingCount > 0 || textPending > 0 || !readiness.isModelReady || readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE || failedCount > 0
                 val indexLbl = when {
+                    readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE || failedCount > 0 -> readiness.label
                     readiness.pendingCount > 0 -> readiness.label
                     textPending > 0 -> "Semantic Indexing: ${metrics?.textCount ?: 0} / ${metrics?.totalEligible ?: 0} processed"
                     else -> "Preparing Smart Cleanup..."
                 }
 
-                _uiState.update { it.copy(isIndexing = isIndexing, indexingLabel = indexLbl) }
+                _uiState.update { it.copy(
+                    isIndexing = isIndexing, 
+                    indexingLabel = indexLbl,
+                    failedCount = failedCount,
+                    readinessState = readinessState
+                ) }
 
                 Triple(dbState, proState, isIndexing)
             }.collect { (dbState, proState, isIndexing) ->
@@ -219,6 +230,19 @@ class CleanupIntelligenceViewModel(
     fun updateSort(sort: CleanupSort) {
         _uiState.update { it.copy(currentSort = sort) }
         refreshAnalysis() // Re-sort and update
+    }
+
+    fun retryIndexing() {
+        if (_uiState.value.isRetryingIndex) return
+        _uiState.update { it.copy(isRetryingIndex = true) }
+        viewModelScope.launch {
+            try {
+                repository.retryFailedEnrichment()
+            } catch (_: Exception) {
+            } finally {
+                _uiState.update { it.copy(isRetryingIndex = false) }
+            }
+        }
     }
 
     private fun sortRecommendations(recs: List<CleanupRecommendation>, sort: CleanupSort): List<CleanupRecommendation> {

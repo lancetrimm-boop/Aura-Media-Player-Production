@@ -78,49 +78,7 @@ fun IntelligenceDashboardScreen(
                 // 1. Maturity & Learning Stats
                 MaturityCard(report.maturity)
 
-                // 2. Taste DNA Radar
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(AuraSpacing.M),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            "TASTE SPECTRUM",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Black,
-                            color = DiscoveryViolet,
-                            letterSpacing = 1.sp
-                        )
-                        Spacer(modifier = Modifier.height(AuraSpacing.M))
-                        TasteRadarChart(
-                            dimensions = report.tasteProfile.dimensions,
-                            modifier = Modifier.size(260.dp)
-                        )
-                        
-                        if (report.maturity.calibrationStatus == CalibrationStatus.INITIALIZING) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.padding(top = AuraSpacing.M)
-                            ) {
-                                Text(
-                                    "Continue comparing items in 'Compare' to refine your Taste DNA profile.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(AuraSpacing.S),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3. Top Traits
+                // 2. Top Traits
                 if (report.tasteProfile.topTraits.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(AuraSpacing.XS)) {
                         Text(

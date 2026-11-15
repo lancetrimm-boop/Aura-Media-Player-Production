@@ -76,11 +76,24 @@ class LibraryPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_VISUAL_SEARCH_WARNING_SUPPRESSED, suppressed).apply()
     }
 
+    fun isOnboardingCompleted(): Boolean {
+        if (!prefs.contains(KEY_ONBOARDING_COMPLETED)) {
+            val isExistingInstall = prefs.all.isNotEmpty()
+            prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, isExistingInstall).apply()
+        }
+        return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, true)
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+    }
+
     companion object {
         private const val KEY_GRID_DENSITY = "library_grid_density"
         private const val KEY_AUTOSCROLL_SPEED = "library_autoscroll_speed"
         private const val KEY_FIRST_RUN_SCAN_STATE = "first_run_scan_state"
         private const val KEY_VISUAL_INDEX_PIPELINE_VERSION = "visual_index_pipeline_version"
         private const val KEY_VISUAL_SEARCH_WARNING_SUPPRESSED = "visual_search_warning_suppressed"
+        private const val KEY_ONBOARDING_COMPLETED = "key_onboarding_completed"
     }
 }

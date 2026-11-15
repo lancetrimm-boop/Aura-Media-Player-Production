@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -702,6 +703,25 @@ object VideoPreviewPool {
     // Save playback position across orientation changes and view recycling
     private val playbackPositions = mutableMapOf<String, Long>()
 
+    private val previewScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val previewTimeoutJobs = mutableMapOf<String, Job>()
+
+    private fun schedulePreviewTimeout(poolKey: String, player: ExoPlayer) {
+        previewTimeoutJobs[poolKey]?.cancel()
+        previewTimeoutJobs[poolKey] = previewScope.launch {
+            delay(15_000L) // 15 seconds max continuous preview
+            synchronized(VideoPreviewPool) {
+                val active = activePlayers[poolKey]
+                if (active == player) {
+                    player.playWhenReady = false
+                    try { player.pause() } catch (_: Exception) {}
+                    player.repeatMode = Player.REPEAT_MODE_OFF
+                    Log.i("VideoPreviewPool", "15-second preview limit reached for $poolKey. Pausing preview.")
+                }
+            }
+        }
+    }
+
     @Synchronized
     fun acquirePlayer(
         context: Context, 
@@ -733,6 +753,11 @@ object VideoPreviewPool {
                 
                 // RESOURCE OPTIMIZATION: Only play if VISIBLE. Paused NEARBY saves rendering/decoder cycles.
                 playWhenReady = (priority == PreviewPriority.VISIBLE)
+                if (priority == PreviewPriority.VISIBLE) {
+                    schedulePreviewTimeout(poolKey, this)
+                } else {
+                    previewTimeoutJobs.remove(poolKey)?.cancel()
+                }
                 
                 if (playbackState == Player.STATE_ENDED) {
                     seekTo(0)
@@ -764,6 +789,7 @@ object VideoPreviewPool {
 
                 accessOrder.remove(keyToEvict)
                 playerPriorities.remove(keyToEvict)
+                previewTimeoutJobs.remove(keyToEvict)?.cancel()
                 val evictedPlayer = activePlayers.remove(keyToEvict)
                 evictedPlayer?.apply {
                     val evictedItemId = keyToEvict.substringBeforeLast("_")
@@ -814,6 +840,11 @@ object VideoPreviewPool {
             }
             activePlayers[poolKey] = player
             accessOrder.add(poolKey)
+            if (priority == PreviewPriority.VISIBLE) {
+                schedulePreviewTimeout(poolKey, player)
+            } else {
+                previewTimeoutJobs.remove(poolKey)?.cancel()
+            }
             player
         } catch (e: Exception) {
             Log.e("VideoPreviewPool", "Failed to configure player for $itemId", e)
@@ -894,6 +925,7 @@ object VideoPreviewPool {
         // updates were racing with onDispose. Players are now released back to the idle pool immediately.
         accessOrder.remove(poolKey)
         playerPriorities.remove(poolKey)
+        previewTimeoutJobs.remove(poolKey)?.cancel()
         val player = activePlayers.remove(poolKey)
         player?.apply {
             try {
@@ -942,6 +974,8 @@ object VideoPreviewPool {
     fun releaseAll() {
         accessOrder.clear()
         playerPriorities.clear()
+        previewTimeoutJobs.values.forEach { it.cancel() }
+        previewTimeoutJobs.clear()
         activePlayers.values.forEach { it.release() }
         activePlayers.clear()
         idlePlayers.forEach { it.release() }

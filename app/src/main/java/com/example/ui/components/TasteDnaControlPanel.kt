@@ -86,9 +86,6 @@ fun TasteDnaControlPanel(
                 onToggle = { slidersExpanded = !slidersExpanded },
                 onTasteDnaUpdate = onTasteDnaUpdate
             )
-            
-            Spacer(modifier = Modifier.height(AuraSpacing.M))
-            RadarSection(tasteDNA)
         } else if (showWeightsAtTop) {
             IntelligenceWeightsSection(preferenceProfile, onPreferenceProfileUpdate)
             Spacer(modifier = Modifier.height(AuraSpacing.M))
@@ -106,12 +103,8 @@ fun TasteDnaControlPanel(
                 TasteSliders(tasteDNA, onTasteDnaUpdate)
             }
             
-            Spacer(modifier = Modifier.height(AuraSpacing.M))
-            RadarSection(tasteDNA)
             AiDescriptionSection(aiDescription)
         } else {
-            RadarSection(tasteDNA)
-            Spacer(modifier = Modifier.height(AuraSpacing.M))
             AiLearningToggleSection(tasteDNA, isEmbedded, onTasteDnaUpdate)
             Spacer(modifier = Modifier.height(AuraSpacing.M))
             
@@ -130,51 +123,6 @@ fun TasteDnaControlPanel(
             Spacer(modifier = Modifier.height(AuraSpacing.L))
             IntelligenceWeightsSection(preferenceProfile, onPreferenceProfileUpdate)
         }
-    }
-}
-
-@Composable
-private fun RadarSection(tasteDNA: TasteDNA) {
-    // --- 1. VISUAL FOCAL POINT (Radar Spectrum) ---
-    val dimensionsMap = remember(tasteDNA) {
-        mapOf(
-            "Vibrancy" to tasteDNA.effectiveVibrancy,
-            "Contrast" to tasteDNA.effectiveContrast,
-            "Sharpness" to tasteDNA.effectiveSharpness,
-            "Symmetry" to tasteDNA.effectiveSymmetry,
-            "Complexity" to tasteDNA.effectiveComplexity,
-            "Naturalism" to tasteDNA.effectiveNaturalism,
-            "Novelty" to tasteDNA.effectiveNovelty,
-            "Lighting" to tasteDNA.effectiveLighting,
-            "Color Temp" to tasteDNA.effectiveColorTemp,
-            "Texture" to tasteDNA.effectiveTexture,
-            "Motion" to tasteDNA.effectiveMotion,
-            "Dynamic Range" to tasteDNA.effectiveDynamicRange,
-            "Framing" to tasteDNA.effectiveFraming,
-            "Depth" to tasteDNA.effectiveDepth,
-            "Warmth" to tasteDNA.effectiveWarmth,
-            "Saturation" to tasteDNA.effectiveSaturation,
-            "Elegance" to tasteDNA.effectiveElegance,
-            "Minimalism" to tasteDNA.effectiveMinimalism,
-            "Grain" to tasteDNA.effectiveGrain,
-            "Focus" to tasteDNA.effectiveFocus,
-            "Density" to tasteDNA.effectiveDensity,
-            "Rhythm" to tasteDNA.effectiveRhythm,
-            "Mood" to tasteDNA.effectiveMood,
-            "Harmony" to tasteDNA.effectiveHarmony
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = AuraSpacing.M),
-        contentAlignment = Alignment.Center
-    ) {
-        TasteRadarChart(
-            dimensions = dimensionsMap,
-            modifier = Modifier.size(240.dp)
-        )
     }
 }
 

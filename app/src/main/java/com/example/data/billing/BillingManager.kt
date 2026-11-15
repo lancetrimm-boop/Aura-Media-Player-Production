@@ -22,6 +22,14 @@ import kotlinx.coroutines.withContext
  * Supports Monthly ($5.99/mo) and Annual ($49.99/yr) subscriptions, 7-day trials,
  * purchase acknowledgment, reconnection, and restoration.
  */
+sealed class BillingLaunchResult {
+    data class Success(val billingResult: BillingResult) : BillingLaunchResult()
+    data class BillingNotReady(val message: String = "Billing service is not ready. Please check connection.") : BillingLaunchResult()
+    data class ProductDetailsLoading(val message: String = "Subscription details are still loading. Please retry in a moment.") : BillingLaunchResult()
+    data class OfferTokenUnavailable(val message: String = "Subscription offer is currently unavailable.") : BillingLaunchResult()
+    data class LaunchFailed(val billingResult: BillingResult) : BillingLaunchResult()
+}
+
 class BillingManager(
     private val context: Context,
     private val entitlementRepository: EntitlementRepository,
@@ -238,21 +246,36 @@ class BillingManager(
     fun launchSubscriptionPurchaseFlowForType(
         activity: Activity,
         type: SubscriptionType
-    ): BillingResult? {
+    ): BillingLaunchResult {
+        if (!billingProvider.isReady()) {
+            Log.w(TAG, "Billing provider is not ready when attempting purchase flow for type: $type")
+            return BillingLaunchResult.BillingNotReady()
+        }
+
         val details = when (type) {
             SubscriptionType.MONTHLY -> _monthlyProductDetails.value
             SubscriptionType.ANNUAL -> _annualProductDetails.value
             else -> _monthlyProductDetails.value ?: _annualProductDetails.value
-        } ?: return null
+        }
+        if (details == null) {
+            Log.w(TAG, "ProductDetails not available yet for subscription type: $type")
+            return BillingLaunchResult.ProductDetailsLoading()
+        }
 
         val offerDetails = findBestOfferDetails(details)
         val offerToken = offerDetails?.offerToken ?: details.subscriptionOfferDetails?.getOrNull(0)?.offerToken
         if (offerToken == null) {
             Log.w(TAG, "No valid offer token found for subscription product: ${details.productId}")
-            return null
+            return BillingLaunchResult.OfferTokenUnavailable()
         }
 
-        return launchSubscriptionPurchaseFlow(activity, details, offerToken)
+        val result = launchSubscriptionPurchaseFlow(activity, details, offerToken)
+        return if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+            BillingLaunchResult.Success(result)
+        } else {
+            Log.w(TAG, "Failed to launch billing flow with response code: ${result.responseCode}")
+            BillingLaunchResult.LaunchFailed(result)
+        }
     }
 
     fun launchPurchaseFlow(activity: Activity) {

@@ -11,7 +11,7 @@ import com.squareup.moshi.JsonClass
  */
 @JsonClass(generateAdapter = true)
 data class TasteDNA(
-    val isFineTuningEnabled: Boolean = false,
+    val isFineTuningEnabled: Boolean = true,
 
     // --- 24 VISUAL & AESTHETIC DIMENSIONS (Manual Baseline) ---
     val vibrancy: Double = 0.5,

@@ -1008,6 +1008,8 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     private val LOW_WATER_THRESHOLD = 5
     private var isReplenishing = false
 
+    private val playlistHistoryStack = java.util.ArrayDeque<PlaylistState>()
+
     fun setPlaylist(items: List<MediaItem>, initialIndex: Int, sourceTitle: String = "Playlist", isFinite: Boolean = false) {
         if (items.isEmpty()) { _activePlaylist.value = null; return }; _isPlayerActive.value = true
         val sanitized = items.filter { isItemVisibleInLibrary(it) }
@@ -1016,6 +1018,18 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
         lastPlaybackPositionMs = 0L
         isResumingFromBackground = false
         
+        synchronized(this) {
+            val current = _activePlaylist.value
+            if (current != null && sourceTitle.startsWith("See Similar")) {
+                if (playlistHistoryStack.size >= 5) {
+                    playlistHistoryStack.removeFirst()
+                }
+                playlistHistoryStack.addLast(current)
+            } else if (!sourceTitle.startsWith("See Similar")) {
+                playlistHistoryStack.clear()
+            }
+        }
+
         val idx = items.getOrNull(initialIndex)?.let { orig -> sanitized.indexOfFirst { it.id == orig.id }.let { if (it != -1) it else 0 } } ?: 0
         _activePlaylist.value = PlaylistState(sanitized, idx, sanitized.getOrNull(idx)?.id, sourceTitle, isFinite = isFinite)
     }
@@ -1031,6 +1045,10 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
         _isPlayerActive.value = true
         val sanitized = items.filter { isItemVisibleInLibrary(it) }
         if (sanitized.isEmpty()) { _activePlaylist.value = null; return }
+
+        synchronized(this) {
+            playlistHistoryStack.clear()
+        }
 
         lastPlaybackPositionMs = 0L
         isResumingFromBackground = false
@@ -1069,8 +1087,28 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
             .take(count)
             .toList()
     }
+
+    fun popPlaylistOrClear(): Boolean {
+        synchronized(this) {
+            while (playlistHistoryStack.isNotEmpty()) {
+                val previous = playlistHistoryStack.removeLast()
+                val currentItem = previous.items.getOrNull(previous.currentIndex)
+                val isAvailable = currentItem != null && getMediaItemById(currentItem.id)?.let { isItemVisibleInLibrary(it) } == true
+                if (isAvailable) {
+                    _activePlaylist.value = previous
+                    _isPlayerActive.value = true
+                    return true
+                }
+            }
+        }
+        clearPlaylist()
+        return false
+    }
     
     fun clearPlaylist() { 
+        synchronized(this) {
+            playlistHistoryStack.clear()
+        }
         _isPlayerActive.value = false
         _activePlaylist.value = null 
         lastPlaybackPositionMs = 0L

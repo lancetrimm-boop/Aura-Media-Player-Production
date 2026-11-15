@@ -50,7 +50,8 @@ class BillingManagerTest {
             eq(true),
             eq("monthly_token"),
             eq(SubscriptionType.MONTHLY),
-            eq(0L)
+            eq(0L),
+            eq(true)
         )
     }
 
@@ -78,7 +79,8 @@ class BillingManagerTest {
             eq(true),
             eq("annual_token"),
             eq(SubscriptionType.ANNUAL),
-            eq(0L)
+            eq(0L),
+            eq(true)
         )
     }
 
@@ -100,7 +102,8 @@ class BillingManagerTest {
             eq(false),
             eq(null),
             any(),
-            eq(0L)
+            eq(0L),
+            any()
         )
     }
 
@@ -152,5 +155,81 @@ class BillingManagerTest {
     @Test
     fun `findBestOfferDetails returns null for null ProductDetails`() = runTest(testDispatcher) {
         org.junit.Assert.assertNull(billingManager.findBestOfferDetails(null))
+    }
+
+    @Test
+    fun `launchSubscriptionPurchaseFlowForType returns BillingNotReady when provider is not ready`() = runTest(testDispatcher) {
+        whenever(mockProvider.isReady()).thenReturn(false)
+        val result = billingManager.launchSubscriptionPurchaseFlowForType(mock(), SubscriptionType.MONTHLY)
+        org.junit.Assert.assertTrue(result is BillingLaunchResult.BillingNotReady)
+    }
+
+    @Test
+    fun `launchSubscriptionPurchaseFlowForType returns ProductDetailsLoading when details are null`() = runTest(testDispatcher) {
+        whenever(mockProvider.isReady()).thenReturn(true)
+        val result = billingManager.launchSubscriptionPurchaseFlowForType(mock(), SubscriptionType.MONTHLY)
+        org.junit.Assert.assertTrue(result is BillingLaunchResult.ProductDetailsLoading)
+    }
+
+    @Test
+    fun `launchSubscriptionPurchaseFlowForType returns OfferTokenUnavailable when offer token is null`() = runTest(testDispatcher) {
+        whenever(mockProvider.isReady()).thenReturn(true)
+
+        val details: ProductDetails = mock()
+        whenever(details.productId).thenReturn("aura_pro_monthly")
+        whenever(details.subscriptionOfferDetails).thenReturn(emptyList())
+
+        val queryResult: QueryProductDetailsResult = mock()
+        whenever(queryResult.productDetailsList).thenReturn(listOf(details))
+
+        doAnswer {
+            val callback = it.getArgument<ProductDetailsResponseListener>(1)
+            callback.onProductDetailsResponse(
+                BillingResult.newBuilder().setResponseCode(BillingClient.BillingResponseCode.OK).build(),
+                queryResult
+            )
+        }.whenever(mockProvider).queryProductDetailsAsync(any(), any())
+
+        billingManager.queryProductDetails()
+
+        val result = billingManager.launchSubscriptionPurchaseFlowForType(mock(), SubscriptionType.MONTHLY)
+        org.junit.Assert.assertTrue(result is BillingLaunchResult.OfferTokenUnavailable)
+    }
+
+    @Test
+    fun `launchSubscriptionPurchaseFlowForType returns LaunchFailed when billing flow returns non-OK`() = runTest(testDispatcher) {
+        whenever(mockProvider.isReady()).thenReturn(true)
+
+        val pricingPhases: ProductDetails.PricingPhases = mock()
+        whenever(pricingPhases.pricingPhaseList).thenReturn(emptyList())
+
+        val offerDetails: ProductDetails.SubscriptionOfferDetails = mock()
+        whenever(offerDetails.offerToken).thenReturn("test_offer_token")
+        whenever(offerDetails.pricingPhases).thenReturn(pricingPhases)
+
+        val details: ProductDetails = mock()
+        whenever(details.productId).thenReturn("aura_pro_monthly")
+        whenever(details.subscriptionOfferDetails).thenReturn(listOf(offerDetails))
+
+        val queryResult: QueryProductDetailsResult = mock()
+        whenever(queryResult.productDetailsList).thenReturn(listOf(details))
+
+        doAnswer {
+            val callback = it.getArgument<ProductDetailsResponseListener>(1)
+            callback.onProductDetailsResponse(
+                BillingResult.newBuilder().setResponseCode(BillingClient.BillingResponseCode.OK).build(),
+                queryResult
+            )
+        }.whenever(mockProvider).queryProductDetailsAsync(any(), any())
+
+        val spyManager = spy(billingManager)
+        doReturn(BillingResult.newBuilder().setResponseCode(BillingClient.BillingResponseCode.ITEM_UNAVAILABLE).build())
+            .whenever(spyManager).launchSubscriptionPurchaseFlow(any(), any(), any())
+
+        spyManager.queryProductDetails()
+
+        val result = spyManager.launchSubscriptionPurchaseFlowForType(mock(), SubscriptionType.MONTHLY)
+        org.junit.Assert.assertTrue(result is BillingLaunchResult.LaunchFailed)
+        org.junit.Assert.assertEquals(BillingClient.BillingResponseCode.ITEM_UNAVAILABLE, (result as BillingLaunchResult.LaunchFailed).billingResult.responseCode)
     }
 }
