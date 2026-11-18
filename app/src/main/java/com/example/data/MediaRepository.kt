@@ -2658,17 +2658,19 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
 
                         val isCompleteWithFailures = (pendingCount == 0) && (verifiedCount >= totalEligible) && totalEligible > 0 && verifiedCount > 0
 
+                        val totalFails = maxOf(terminalFailedCount, failedCount)
                         val st = when {
                             totalEligible == 0 -> VisualIndexState.NEUTRAL_EMPTY
                             !isProviderReady -> VisualIndexState.YELLOW_INDEXING
                             pendingCount > 0 -> VisualIndexState.YELLOW_INDEXING
-                            terminalFailedCount > 0 || failedCount > 0 -> VisualIndexState.RED_INCOMPLETE
                             else -> VisualIndexState.GREEN_READY
                         }
 
                         val lbl = when (st) {
                             VisualIndexState.GREEN_READY -> {
-                                if (terminalFailedCount > 0 || verifiedCount < totalEligible) {
+                                if (totalFails > 0) {
+                                    "Visual Index Ready (100%) · $verifiedCount Indexed · $totalFails Failed (Tap to Retry)"
+                                } else if (verifiedCount < totalEligible) {
                                     "Visual Index Ready — $verifiedCount / $totalEligible indexed"
                                 } else {
                                     "Visual Index Ready (100%)"
@@ -2688,7 +2690,6 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                                 }
                             }
                             VisualIndexState.RED_INCOMPLETE -> {
-                                val totalFails = maxOf(terminalFailedCount, failedCount)
                                 "Visual Index Incomplete ($totalFails Failed) — Tap to Retry"
                             }
                             VisualIndexState.NEUTRAL_EMPTY -> "No Eligible Media"

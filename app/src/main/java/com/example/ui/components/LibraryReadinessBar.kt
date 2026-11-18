@@ -48,9 +48,12 @@ fun LibraryReadinessBar(
         "Scanning $done / $goal"
     } else null
 
-    val isFailed = readiness?.state == com.example.data.VisualIndexState.RED_INCOMPLETE || (readiness?.failedCount ?: 0) > 0
+    val hasFailures = (readiness?.failedCount ?: 0) > 0
+    val isPending = (readiness?.pendingCount ?: 0) > 0
+    val isFailed = (readiness?.state == com.example.data.VisualIndexState.RED_INCOMPLETE) && isPending
+    val showReadinessBanner = hasFailures || isPending || (readiness?.state == com.example.data.VisualIndexState.GREEN_READY)
 
-    if (total == 0 && !scanning && !isFailed) return
+    if (total == 0 && !scanning && !showReadinessBanner) return
 
     val embedFraction = if (playable > 0) embedded.toFloat() / playable.toFloat() else 0f
 
@@ -69,7 +72,7 @@ fun LibraryReadinessBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isFailed && readiness?.label != null) {
+                    text = if (readiness?.label != null) {
                         readiness.label
                     } else {
                         buildString {
@@ -86,7 +89,7 @@ fun LibraryReadinessBar(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (isFailed && onRetryIndexing != null) {
+                if (hasFailures && onRetryIndexing != null) {
                     androidx.compose.material3.TextButton(
                         onClick = { if (!isRetrying) onRetryIndexing() },
                         enabled = !isRetrying,
