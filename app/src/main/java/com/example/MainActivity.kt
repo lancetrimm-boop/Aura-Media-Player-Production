@@ -614,6 +614,15 @@ fun AuraMainContent(
         )
     }
 
+    val isPro by (repository.entitlementRepository?.proState ?: kotlinx.coroutines.flow.flowOf(com.example.data.entitlement.ProState.Free)).collectAsStateWithLifecycle(initialValue = com.example.data.entitlement.ProState.Free)
+
+    LaunchedEffect(isPro) {
+        if (isPro is com.example.data.entitlement.ProState.Pro) {
+            activeDeniedFeature = null
+            denialQueue = emptyList()
+        }
+    }
+
     if (activeDeniedFeature != null) {
         com.example.ui.components.AuraProLockScreen(
             featureName = activeDeniedFeature!!.displayName,
@@ -634,25 +643,24 @@ fun AuraMainContent(
                 onUnlockProPlan(plan)
             }
         )
-    }
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        bottomBar = {
-            if (!isPlayerActive && !showEngagementDebugger && !showAuraMomentsSelection && activeMomentsMode == null) {
-                AuraBottomNavigation(
-                    currentRoute = currentRoute,
-                    onNavigate = { destination ->
-                        currentRoute = destination.route
-                    }
-                )
+    } else {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            bottomBar = {
+                if (!isPlayerActive && !showEngagementDebugger && !showAuraMomentsSelection && activeMomentsMode == null) {
+                    AuraBottomNavigation(
+                        currentRoute = currentRoute,
+                        onNavigate = { destination ->
+                            currentRoute = destination.route
+                        }
+                    )
+                }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
         ) {
             if (activeMomentsMode != null) {
                 com.example.ui.screens.AuraMomentsSlideshowScreen(
@@ -1172,4 +1180,5 @@ fun AuraMainContent(
             com.example.ui.components.AuraMomentOverlay(repository = repository)
         }
     }
+}
 }
