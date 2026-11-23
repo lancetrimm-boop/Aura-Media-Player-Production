@@ -421,8 +421,9 @@ fun LibraryContent(
     val launchVisualSearchOrWarn = {
         val prefs = MediaRepository.getInstance(context).libraryPreferences
         val isGreenReady = visualReadiness?.state == com.example.data.VisualIndexState.GREEN_READY
+        val isInitialComplete = visualReadiness?.isInitialScanComplete == true
         val isSuppressed = prefs?.isVisualSearchWarningSuppressed() == true
-        if (isGreenReady || isSuppressed || visualReadiness == null) {
+        if (isGreenReady || isInitialComplete || isSuppressed || visualReadiness == null) {
             visualSearchLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } else {
             showVisualSearchWarning = true

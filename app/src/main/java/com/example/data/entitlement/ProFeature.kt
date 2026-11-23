@@ -8,5 +8,7 @@ enum class ProFeature(val displayName: String) {
     ITERATIVE_VISUAL_SEARCH("Iterative Visual Search"),
     ADVANCED_HYBRID_SEARCH("Advanced Hybrid Search"),
     CLEANUP_AUTOMATION("Cleanup Automation"),
-    MOMENTS_EXPORT("Aura Moments Export")
+    MOMENTS_EXPORT("Aura Moments Export"),
+    SEE_SIMILAR_SEARCH("See Similar Search"),
+    VISUAL_SEARCH("Visual Search")
 }

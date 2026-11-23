@@ -79,7 +79,10 @@ data class EnrichmentMetrics(
     val completeCount: Int,
     val textOnlyCount: Int,
     val failedCount: Int,
-    val terminalFailedCount: Int = 0
+    val terminalFailedCount: Int = 0,
+    val pendingActiveCount: Int = 0,
+    val initialPendingCount: Int = 0,
+    val unattemptedCount: Int = 0
 )
 
 @Entity(tableName = "pairwise_outcomes")

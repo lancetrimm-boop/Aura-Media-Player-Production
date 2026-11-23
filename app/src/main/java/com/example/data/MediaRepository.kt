@@ -121,6 +121,13 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     @Volatile var visualIndexingService: VisualIndexingService? = null; private set
     @Volatile var blueprintArtifactManager: BlueprintArtifactManager? = null; private set
 
+    private val _isProviderReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isProviderReady: kotlinx.coroutines.flow.StateFlow<Boolean> = _isProviderReady.asStateFlow()
+
+    fun setProviderReadyForTesting(ready: Boolean) {
+        _isProviderReady.value = ready
+    }
+
     @Volatile var intelligenceCore: AuraIntelligenceCore? = null; private set
     @Volatile var hybridSearchEngine: HybridSearchEngine? = null; private set
 
@@ -733,6 +740,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     LocalMobileCLIPInferenceEngine()
                 }
                 mobileCLIPProvider = TinyCLIPEmbeddingProvider(clipEngine)
+                _isProviderReady.value = mobileCLIPProvider?.isReady() == true
 
                 val clipTokenizer = try {
                     ClipBpeTokenizer.fromAssets(context.assets.open("models/mobileclip_vocab.json").use { it.bufferedReader().readText() }, context.assets.open("models/mobileclip_merges.txt").use { it.bufferedReader().readText() })
@@ -759,6 +767,7 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                     mobileCLIPProvider = TinyCLIPEmbeddingProvider(LocalMobileCLIPInferenceEngine())
                 }
             }
+            _isProviderReady.value = mobileCLIPProvider?.isReady() == true
             _aiState.value = AIState.READY
             try { AuraEnrichmentWorker.schedule(context) } catch (e: Exception) { Log.w("MediaRepository", "Failed to schedule AuraEnrichmentWorker", e) }
             scope.launch(dispatcher) {
@@ -2645,31 +2654,33 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                 )
             } else {
                 val activeModelId = mobileCLIPProvider?.descriptor?.modelId ?: "tinyclip-vit-8m-16"
-                db.semanticRepresentationDao().observeVerifiedVisualCount(modelId = activeModelId)
-                    .combine(visibleMediaItems) { rawVerifiedCount, visibleItems ->
-                        val metrics = try { db.mediaDao().getEnrichmentMetrics() } catch (_: Exception) { null }
-                        val verifiedCount = maxOf(rawVerifiedCount, metrics?.visualCount ?: 0)
-                        val rawTotalEligible = metrics?.totalEligible ?: visibleItems.size
-                        val terminalFailedCount = metrics?.terminalFailedCount ?: 0
-                        val totalEligible = maxOf(0, rawTotalEligible - terminalFailedCount)
-                        val pendingCount = maxOf(0, totalEligible - verifiedCount)
-                        val failedCount = metrics?.failedCount ?: 0
-                        val isProviderReady = mobileCLIPProvider?.isReady() == true
+                val visualCountFlow = db.semanticRepresentationDao().observeVerifiedVisualCount(modelId = activeModelId)
+                val metricsFlow = db.mediaDao().observeEnrichmentMetrics()
 
-                        val isCompleteWithFailures = (pendingCount == 0) && (verifiedCount >= totalEligible) && totalEligible > 0 && verifiedCount > 0
+                kotlinx.coroutines.flow.combine(visualCountFlow, metricsFlow, visibleMediaItems, isProviderReady, scanProgress) { rawVerifiedCount, metrics, visibleItems, providerReady, scanProgressState ->
+                    val verifiedCount = maxOf(rawVerifiedCount, metrics?.visualCount ?: 0)
+                    val rawTotalEligible = metrics?.totalEligible ?: visibleItems.size
+                    val terminalFailedCount = metrics?.terminalFailedCount ?: 0
+                    val totalEligible = maxOf(0, rawTotalEligible - terminalFailedCount)
+                    val pendingActiveCount = metrics?.pendingActiveCount ?: 0
+                    val pendingCount = maxOf(0, pendingActiveCount)
+                    val failedCount = metrics?.failedCount ?: 0
+                    val isProviderReady = providerReady || (mobileCLIPProvider?.isReady() == true)
 
-                        val totalFails = maxOf(terminalFailedCount, failedCount)
-                        val st = when {
-                            totalEligible == 0 -> VisualIndexState.NEUTRAL_EMPTY
-                            !isProviderReady -> VisualIndexState.YELLOW_INDEXING
-                            pendingCount > 0 -> VisualIndexState.YELLOW_INDEXING
-                            else -> VisualIndexState.GREEN_READY
-                        }
+                    val isCompleteWithFailures = (pendingCount == 0) && (verifiedCount >= totalEligible) && totalEligible > 0 && verifiedCount > 0
+
+                    val totalFails = maxOf(terminalFailedCount, failedCount)
+                    val st = when {
+                        totalEligible == 0 -> VisualIndexState.NEUTRAL_EMPTY
+                        !isProviderReady -> VisualIndexState.YELLOW_INDEXING
+                        pendingCount > 0 -> VisualIndexState.YELLOW_INDEXING
+                        else -> VisualIndexState.GREEN_READY
+                    }
 
                         val lbl = when (st) {
                             VisualIndexState.GREEN_READY -> {
                                 if (totalFails > 0) {
-                                    "Visual Index Ready (100%) · $verifiedCount Indexed · $totalFails Failed (Tap to Retry)"
+                                    "Visual Search Ready · $verifiedCount indexed · $totalFails awaiting retry"
                                 } else if (verifiedCount < totalEligible) {
                                     "Visual Index Ready — $verifiedCount / $totalEligible indexed"
                                 } else {
@@ -2695,6 +2706,9 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                             VisualIndexState.NEUTRAL_EMPTY -> "No Eligible Media"
                         }
 
+                        val unattemptedCount = metrics?.unattemptedCount ?: 0
+                        val isInitialAttemptComplete = unattemptedCount == 0 && totalEligible > 0
+
                         VisualIndexReadiness(
                             state = st,
                             totalEligible = totalEligible,
@@ -2703,7 +2717,8 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                             processingCount = 0,
                             failedCount = failedCount,
                             label = lbl,
-                            isModelReady = isProviderReady
+                            isModelReady = isProviderReady,
+                            isInitialScanComplete = isInitialAttemptComplete
                         )
                     }
             }
@@ -2743,5 +2758,6 @@ data class VisualIndexReadiness(
     val processingCount: Int,
     val failedCount: Int,
     val label: String,
-    val isModelReady: Boolean
+    val isModelReady: Boolean,
+    val isInitialScanComplete: Boolean = false
 )

@@ -36,8 +36,13 @@ interface MediaDao {
         SELECT * FROM media_items
         WHERE isDeleted = 0
         AND compatibilityStatus NOT IN ('CORRUPT', 'UNSUPPORTED', 'DELETED')
-        AND enrichmentStatus IN ('PENDING', 'FAILED_RETRYABLE', 'TEXT_ONLY', 'VISUAL_ONLY')
-        AND enrichmentFailureCount < 5
+        AND (
+            lastEnrichmentAttemptTimestamp IS NULL
+            OR (
+                enrichmentStatus IN ('PENDING', 'FAILED_RETRYABLE', 'TEXT_ONLY', 'VISUAL_ONLY')
+                AND enrichmentFailureCount < 5
+            )
+        )
         ORDER BY
             CASE WHEN lastEnrichmentAttemptTimestamp IS NULL THEN 0 ELSE 1 END ASC,
             lastEnrichmentAttemptTimestamp ASC,
@@ -47,8 +52,11 @@ interface MediaDao {
     """)
     suspend fun getNextEnrichmentBatch(limit: Int): List<MediaEntity>
 
+    @Query("UPDATE media_items SET enrichmentStatus = :status WHERE id = :id")
+    suspend fun updateEnrichmentStatus(id: String, status: String)
+
     @Query("UPDATE media_items SET enrichmentStatus = :status, lastEnrichmentAttemptTimestamp = :timestamp WHERE id = :id")
-    suspend fun updateEnrichmentStatus(id: String, status: String, timestamp: Long = System.currentTimeMillis())
+    suspend fun updateEnrichmentStatusWithTimestamp(id: String, status: String, timestamp: Long = System.currentTimeMillis())
 
     @Query("UPDATE media_items SET eloRating = :eloRating WHERE id = :id")
     suspend fun updateEloRating(id: String, eloRating: Double)
@@ -213,11 +221,38 @@ interface MediaDao {
             COUNT(CASE WHEN enrichmentStatus = 'COMPLETE' THEN 1 END) as completeCount,
             COUNT(CASE WHEN enrichmentStatus = 'TEXT_ONLY' THEN 1 END) as textOnlyCount,
             COUNT(CASE WHEN enrichmentStatus IN ('FAILED_RETRYABLE', 'FAILED_PERMANENT') THEN 1 END) as failedCount,
-            COUNT(CASE WHEN enrichmentFailureCount >= 5 OR enrichmentStatus = 'FAILED_PERMANENT' THEN 1 END) as terminalFailedCount
+            COUNT(CASE WHEN enrichmentFailureCount >= 5 OR enrichmentStatus = 'FAILED_PERMANENT' THEN 1 END) as terminalFailedCount,
+            COUNT(CASE WHEN enrichmentStatus IN ('PENDING', 'PROCESSING') THEN 1 END) as pendingActiveCount,
+            COUNT(CASE WHEN (enrichmentStatus = 'PENDING' OR enrichmentStatus = 'PROCESSING') AND enrichmentFailureCount = 0 THEN 1 END) as initialPendingCount,
+            COUNT(CASE WHEN lastEnrichmentAttemptTimestamp IS NULL THEN 1 END) as unattemptedCount
         FROM media_items
         WHERE isDeleted = 0 AND compatibilityStatus NOT IN ('CORRUPT', 'UNSUPPORTED', 'DELETED')
     """)
     suspend fun getEnrichmentMetrics(): EnrichmentMetrics
+
+    @Query("""
+        SELECT
+            COUNT(*) as totalEligible,
+            COUNT(CASE WHEN enrichmentStatus IN ('COMPLETE', 'TEXT_ONLY') THEN 1 END) as textCount,
+            COUNT(CASE WHEN enrichmentStatus IN ('COMPLETE', 'VISUAL_ONLY') THEN 1 END) as visualCount,
+            COUNT(CASE WHEN enrichmentStatus = 'COMPLETE' THEN 1 END) as completeCount,
+            COUNT(CASE WHEN enrichmentStatus = 'TEXT_ONLY' THEN 1 END) as textOnlyCount,
+            COUNT(CASE WHEN enrichmentStatus IN ('FAILED_RETRYABLE', 'FAILED_PERMANENT') THEN 1 END) as failedCount,
+            COUNT(CASE WHEN enrichmentFailureCount >= 5 OR enrichmentStatus = 'FAILED_PERMANENT' THEN 1 END) as terminalFailedCount,
+            COUNT(CASE WHEN enrichmentStatus IN ('PENDING', 'PROCESSING') THEN 1 END) as pendingActiveCount,
+            COUNT(CASE WHEN (enrichmentStatus = 'PENDING' OR enrichmentStatus = 'PROCESSING') AND enrichmentFailureCount = 0 THEN 1 END) as initialPendingCount,
+            COUNT(CASE WHEN lastEnrichmentAttemptTimestamp IS NULL THEN 1 END) as unattemptedCount
+        FROM media_items
+        WHERE isDeleted = 0 AND compatibilityStatus NOT IN ('CORRUPT', 'UNSUPPORTED', 'DELETED')
+    """)
+    fun observeEnrichmentMetrics(): kotlinx.coroutines.flow.Flow<EnrichmentMetrics>
+
+    @Query("""
+        SELECT COUNT(*) FROM media_items
+        WHERE isDeleted = 0 AND compatibilityStatus NOT IN ('CORRUPT', 'UNSUPPORTED', 'DELETED')
+        AND lastEnrichmentAttemptTimestamp IS NULL
+    """)
+    suspend fun getUnattemptedCount(): Int
 
     @Query("""
         SELECT COUNT(*) FROM media_items

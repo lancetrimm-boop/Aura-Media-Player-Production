@@ -52,84 +52,87 @@ class AuraEnrichmentWorker(
 
         android.util.Log.d("AuraSemanticTrace", "ENRICHMENT_SESSION_START textEngine=${textEngine?.descriptor?.modelId} visualEngine=${visualEngine?.descriptor?.modelId} visualReady=$hasVisualReady")
 
-        val batch = mediaDao.getNextEnrichmentBatch(BATCH_SIZE)
-        if (batch.isEmpty()) {
-            Log.d(TAG, "Library enrichment complete or nothing to do.")
-            logStats(repository)
-            return@withContext Result.success()
+        val startTime = System.currentTimeMillis()
+        while (!isStopped && (System.currentTimeMillis() - startTime < 300000)) {
+            val unattemptedCount = try { mediaDao.getUnattemptedCount() } catch (e: Exception) { -1 }
+            if (unattemptedCount == -1) {
+                Log.e(TAG, "Database error querying unattempted count; requesting retry.")
+                return@withContext Result.retry()
+            }
+            if (unattemptedCount == 0) {
+                logStats(repository)
+                return@withContext Result.success()
+            }
+
+            val batch = mediaDao.getNextEnrichmentBatch(BATCH_SIZE)
+            if (batch.isEmpty()) {
+                Log.w(TAG, "Queue reported unattemptedCount=$unattemptedCount but next batch is empty; requesting retry.")
+                return@withContext Result.retry()
+            }
+
+            Log.i(TAG, "Executing enrichment batch - Items: ${batch.size}, IDs: ${batch.map { it.id.take(8) }}, Statuses: ${batch.map { it.enrichmentStatus }}, FailureCounts: ${batch.map { it.enrichmentFailureCount }}")
+
+            batch.forEach { entity ->
+                if (isStopped) return@forEach
+
+                if (repository.isForegroundVisualQueryActive.value) {
+                    Log.d(TAG, "Foreground visual query active - yielding enrichment worker item")
+                    kotlinx.coroutines.delay(100)
+                    if (repository.isForegroundVisualQueryActive.value) return@forEach
+                }
+
+                val currentStatus = try { EnrichmentStatus.valueOf(entity.enrichmentStatus) } catch (e: Exception) { EnrichmentStatus.PENDING }
+                
+                val canImproveText = currentStatus == EnrichmentStatus.PENDING || 
+                                    currentStatus == EnrichmentStatus.FAILED_RETRYABLE || 
+                                    currentStatus == EnrichmentStatus.VISUAL_ONLY
+                
+                val canImproveVisual = hasVisualReady && (
+                                    currentStatus == EnrichmentStatus.PENDING || 
+                                    currentStatus == EnrichmentStatus.FAILED_RETRYABLE || 
+                                    currentStatus == EnrichmentStatus.TEXT_ONLY
+                                   )
+
+                if (!canImproveText && !canImproveVisual) {
+                    mediaDao.updateEnrichmentStatusWithTimestamp(entity.id, entity.enrichmentStatus)
+                    return@forEach
+                }
+
+                try {
+                    mediaDao.updateEnrichmentStatus(entity.id, EnrichmentStatus.PROCESSING.name)
+                    
+                    val representationsToSave = mutableListOf<SemanticRepresentation>()
+                    val (finalStatus, visualFailed) = processItemEnrichment(repository, entity, hasVisualReady, representationsToSave)
+                    
+                    if (visualFailed) {
+                        mediaDao.recordEnrichmentFailure(entity.id, finalStatus.name)
+                    } else {
+                        for (rep in representationsToSave) {
+                            db.semanticRepresentationDao().upsert(RoomSemanticRepresentationRepository.toEntity(rep))
+                        }
+                        mediaDao.updateEnrichmentStatusWithTimestamp(entity.id, finalStatus.name)
+                        for (rep in representationsToSave) {
+                            if (repository.getMediaItemById(entity.id) != null) {
+                                repository.semanticCandidateRetriever?.onRepresentationAdded(rep)
+                            }
+                        }
+                    }
+                    
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unexpected error processing item ${entity.id}", e)
+                    mediaDao.recordEnrichmentFailure(entity.id, EnrichmentStatus.FAILED_RETRYABLE.name)
+                }
+            }
         }
 
-        Log.i(TAG, "Executing enrichment batch - Items: ${batch.size}, IDs: ${batch.map { it.id.take(8) }}, Statuses: ${batch.map { it.enrichmentStatus }}, FailureCounts: ${batch.map { it.enrichmentFailureCount }}")
-
-        var totalProgressMade = 0
-
-        batch.forEach { entity ->
-            if (isStopped) return@forEach
-
-            if (repository.isForegroundVisualQueryActive.value) {
-                Log.d(TAG, "Foreground visual query active - yielding enrichment worker item")
-                kotlinx.coroutines.delay(100)
-                if (repository.isForegroundVisualQueryActive.value) return@forEach
-            }
-
-            // AURA WORKER STABILITY: Pre-check if we can actually improve this item
-            val currentStatus = try { EnrichmentStatus.valueOf(entity.enrichmentStatus) } catch (e: Exception) { EnrichmentStatus.PENDING }
-            
-            val canImproveText = currentStatus == EnrichmentStatus.PENDING || 
-                                currentStatus == EnrichmentStatus.FAILED_RETRYABLE || 
-                                currentStatus == EnrichmentStatus.VISUAL_ONLY
-            
-            val canImproveVisual = hasVisualReady && (
-                                currentStatus == EnrichmentStatus.PENDING || 
-                                currentStatus == EnrichmentStatus.FAILED_RETRYABLE || 
-                                currentStatus == EnrichmentStatus.TEXT_ONLY
-                               )
-
-            if (!canImproveText && !canImproveVisual) {
-                // Cannot improve this item right now. Update timestamp so it moves to end of queue.
-                mediaDao.updateEnrichmentStatus(entity.id, entity.enrichmentStatus)
-                return@forEach
-            }
-
-            try {
-                // Claim for processing
-                mediaDao.updateEnrichmentStatus(entity.id, EnrichmentStatus.PROCESSING.name)
-                
-                val (finalStatus, visualFailed) = processItemEnrichment(repository, entity, hasVisualReady)
-                
-                // Progress is ONLY counted if the status actually changed relative to the BEFORE-PROCESSING state
-                if (finalStatus.name != entity.enrichmentStatus) {
-                    totalProgressMade++
-                }
-                
-                if (visualFailed) {
-                    mediaDao.recordEnrichmentFailure(entity.id, finalStatus.name)
-                } else {
-                    mediaDao.updateEnrichmentStatus(entity.id, finalStatus.name)
-                }
-                
-            } catch (e: Exception) {
-                Log.e(TAG, "Unexpected error processing item ${entity.id}", e)
-                mediaDao.recordEnrichmentFailure(entity.id, EnrichmentStatus.FAILED_RETRYABLE.name)
-            }
-        }
-
-        Log.i(TAG, "Batch session finished. Processed: ${batch.size}, Progress Items: $totalProgressMade")
         logStats(repository)
 
-        val metrics = try { mediaDao.getEnrichmentMetrics() } catch (_: Exception) { null }
-        val remainingBatch = mediaDao.getNextEnrichmentBatch(1)
-        val hasPendingItems = remainingBatch.isNotEmpty() || (metrics != null && (metrics.totalEligible > metrics.completeCount))
-
-        if (!isStopped && totalProgressMade > 0) {
-            schedule(applicationContext)
-            return@withContext Result.success()
-        } else if (!isStopped && hasPendingItems && !hasVisualReady) {
-            Log.i(TAG, "Visual engine pending; scheduling retry to resume enrichment once AI models load.")
+        val finalUnattempted = try { mediaDao.getUnattemptedCount() } catch (_: Exception) { -1 }
+        if (finalUnattempted == -1) {
             return@withContext Result.retry()
-        } else if (!isStopped && remainingBatch.isNotEmpty()) {
-            schedule(applicationContext)
-            return@withContext Result.success()
+        } else if (!isStopped && finalUnattempted > 0) {
+            Log.i(TAG, "Time budget expired or stopped with $finalUnattempted unattempted items remaining; requesting retry.")
+            return@withContext Result.retry()
         }
 
         Result.success()
@@ -138,13 +141,14 @@ class AuraEnrichmentWorker(
     private suspend fun processItemEnrichment(
         repository: MediaRepository, 
         entity: MediaEntity,
-        hasVisualReady: Boolean
+        hasVisualReady: Boolean,
+        representationsToSave: MutableList<SemanticRepresentation>
     ): Pair<EnrichmentStatus, Boolean> {
         val initialStatus = try { EnrichmentStatus.valueOf(entity.enrichmentStatus) } catch (e: Exception) { EnrichmentStatus.PENDING }
         
         // Modal attempts are independent
-        val contentResult = processContentEnrichment(repository, entity)
-        val visualResult = if (hasVisualReady) processVisualEnrichment(repository, entity) else ModalityResult.ENGINE_MISSING
+        val contentResult = processContentEnrichment(repository, entity, representationsToSave)
+        val visualResult = if (hasVisualReady) processVisualEnrichment(repository, entity, representationsToSave) else ModalityResult.ENGINE_MISSING
         val visualFailed = (visualResult == ModalityResult.FAILURE)
         
         // Modal success definition (New OR Previously successful)
@@ -172,7 +176,11 @@ class AuraEnrichmentWorker(
 
     private enum class ModalityResult { SUCCESS, FAILURE, ALREADY_PRESENT, ENGINE_MISSING }
 
-    private suspend fun processContentEnrichment(repository: MediaRepository, entity: MediaEntity): ModalityResult {
+    private suspend fun processContentEnrichment(
+        repository: MediaRepository, 
+        entity: MediaEntity,
+        representationsToSave: MutableList<SemanticRepresentation>
+    ): ModalityResult {
         val provider = repository.embeddingProvider ?: return ModalityResult.ENGINE_MISSING
         val repo = repository.semanticRepresentationRepository ?: return ModalityResult.FAILURE
         val currentHash = entity.contentHash ?: "v1_${entity.sizeBytes}_${entity.title.hashCode()}"
@@ -186,17 +194,18 @@ class AuraEnrichmentWorker(
         
         return when (result) {
             is EmbeddingResult.Success -> {
-                repo.saveRepresentation(result.representation)
-                if (repository.getMediaItemById(entity.id) != null) {
-                    repository.semanticCandidateRetriever?.onRepresentationAdded(result.representation)
-                }
+                representationsToSave.add(result.representation)
                 ModalityResult.SUCCESS
             }
             is EmbeddingResult.Failure -> ModalityResult.FAILURE
         }
     }
 
-    private suspend fun processVisualEnrichment(repository: MediaRepository, entity: MediaEntity): ModalityResult {
+    private suspend fun processVisualEnrichment(
+        repository: MediaRepository, 
+        entity: MediaEntity,
+        representationsToSave: MutableList<SemanticRepresentation>
+    ): ModalityResult {
         val provider = repository.mobileCLIPProvider 
         if (provider == null || !provider.isReady()) return ModalityResult.ENGINE_MISSING
 
@@ -220,7 +229,10 @@ class AuraEnrichmentWorker(
             )
             val result = indexingService.indexVisual(applicationContext, mediaItem)
             return when (result) {
-                is EmbeddingResult.Success -> ModalityResult.SUCCESS
+                is EmbeddingResult.Success -> {
+                    representationsToSave.add(result.representation)
+                    ModalityResult.SUCCESS
+                }
                 is EmbeddingResult.Failure -> ModalityResult.FAILURE
             }
         }

@@ -430,8 +430,9 @@ fun AuraMainContent(
 
     val executeSearchOrWarn: (() -> Unit) -> Unit = { action ->
         val isGreenReady = visualReadiness?.state == com.example.data.VisualIndexState.GREEN_READY
+        val isInitialComplete = visualReadiness?.isInitialScanComplete == true
         val isSuppressed = repository.libraryPreferences?.isVisualSearchWarningSuppressed() == true
-        if (isGreenReady || isSuppressed || visualReadiness == null) {
+        if (isGreenReady || isInitialComplete || isSuppressed || visualReadiness == null) {
             action()
         } else {
             pendingSearchAction = action

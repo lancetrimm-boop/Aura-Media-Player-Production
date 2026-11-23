@@ -143,8 +143,15 @@ fun MyStuffScreen(
                     val visualReadiness by repository.observeVisualIndexReadiness().collectAsStateWithLifecycle(null)
                     visualReadiness?.let { readiness ->
                         Spacer(modifier = Modifier.height(AuraSpacing.S))
+                        val myStuffReadiness = if (readiness.isInitialScanComplete) {
+                            readiness.copy(
+                                state = com.example.data.VisualIndexState.GREEN_READY,
+                                label = "Complete"
+                            )
+                        } else readiness
+
                         com.example.ui.components.VisualIndexReadinessPill(
-                            readiness = readiness,
+                            readiness = myStuffReadiness,
                             onRetryClick = { repository.retryFailedEnrichment() },
                             modifier = Modifier.fillMaxWidth()
                         )

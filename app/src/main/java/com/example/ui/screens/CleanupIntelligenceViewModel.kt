@@ -66,11 +66,11 @@ class CleanupIntelligenceViewModel(
                 val textPending = metrics?.let { it.totalEligible - it.textCount } ?: 0
                 val failedCount = readiness.failedCount
                 val readinessState = readiness.state
-                val isIndexing = readiness.pendingCount > 0 || textPending > 0 || !readiness.isModelReady || readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE || failedCount > 0
+                val isIndexing = (readiness.pendingCount > 0 && !readiness.isInitialScanComplete) || (!readiness.isInitialScanComplete && textPending > 0) || !readiness.isModelReady || (readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE && !readiness.isInitialScanComplete)
                 val indexLbl = when {
-                    readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE || failedCount > 0 -> readiness.label
-                    readiness.pendingCount > 0 -> readiness.label
-                    textPending > 0 -> "Semantic Indexing: ${metrics?.textCount ?: 0} / ${metrics?.totalEligible ?: 0} processed"
+                    readinessState == com.example.data.VisualIndexState.RED_INCOMPLETE && !readiness.isInitialScanComplete -> readiness.label
+                    readiness.pendingCount > 0 && !readiness.isInitialScanComplete -> readiness.label
+                    textPending > 0 && !readiness.isInitialScanComplete -> "Semantic Indexing: ${metrics?.textCount ?: 0} / ${metrics?.totalEligible ?: 0} processed"
                     else -> "Preparing Smart Cleanup..."
                 }
 
