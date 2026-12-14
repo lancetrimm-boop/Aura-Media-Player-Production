@@ -50,6 +50,12 @@ enum class SearchQueryType {
     MULTI_VISUAL
 }
 
+enum class SelectedSearchMode {
+    SMART,
+    VISUAL,
+    TEXT
+}
+
 /**
  * Unified search request model for Aura.
  * 
@@ -95,11 +101,17 @@ sealed interface SearchRequest {
     val queryType: SearchQueryType
 
     /**
+     * User-selected search mode (Smart, Visual, Text).
+     */
+    val selectedMode: SelectedSearchMode
+
+    /**
      * Natural language text search request.
      */
     data class Text(
         override val query: String,
-        override val requestId: String = java.util.UUID.randomUUID().toString().take(8)
+        override val requestId: String = java.util.UUID.randomUUID().toString().take(8),
+        override val selectedMode: SelectedSearchMode = SelectedSearchMode.SMART
     ) : SearchRequest {
         override val visualVector: FloatArray? = null
         override val visualVectors: List<FloatArray>? = null
@@ -111,7 +123,8 @@ sealed interface SearchRequest {
     data class Visual(
         override val visualVector: FloatArray,
         override val referenceUri: String? = null,
-        override val requestId: String = java.util.UUID.randomUUID().toString().take(8)
+        override val requestId: String = java.util.UUID.randomUUID().toString().take(8),
+        override val selectedMode: SelectedSearchMode = SelectedSearchMode.VISUAL
     ) : SearchRequest {
         override val query: String? = null
         override val visualVectors: List<FloatArray> = listOf(visualVector)
@@ -123,7 +136,8 @@ sealed interface SearchRequest {
         override val query: String,
         override val visualVector: FloatArray,
         override val referenceUri: String? = null,
-        override val requestId: String = java.util.UUID.randomUUID().toString().take(8)
+        override val requestId: String = java.util.UUID.randomUUID().toString().take(8),
+        override val selectedMode: SelectedSearchMode = SelectedSearchMode.SMART
     ) : SearchRequest {
         override val visualVectors: List<FloatArray> = listOf(visualVector)
         override val referenceUris: List<String>? = referenceUri?.let { listOf(it) }
@@ -137,7 +151,8 @@ sealed interface SearchRequest {
         override val visualVectors: List<FloatArray>,
         override val referenceUris: List<String>,
         override val query: String? = null, // Allow optional text constraint
-        override val requestId: String = java.util.UUID.randomUUID().toString().take(8)
+        override val requestId: String = java.util.UUID.randomUUID().toString().take(8),
+        override val selectedMode: SelectedSearchMode = SelectedSearchMode.VISUAL
     ) : SearchRequest {
         override val visualVector: FloatArray? = visualVectors.firstOrNull()
         override val referenceUri: String? = referenceUris.firstOrNull()
@@ -176,17 +191,38 @@ data class RankedChannelItem(
  */
 data class HybridSearchConfig(
     val rrfConstantK: Int = 60,
-    val channelWeights: Map<SearchChannel, Double> = mapOf(
-        SearchChannel.KEYWORD to 0.8,
-        SearchChannel.SEMANTIC_CONTENT to 0.4,
-        SearchChannel.SEMANTIC_VISUAL to 0.5,
-        SearchChannel.PERSONALIZED to 0.1
-    ),
+    val selectedMode: SelectedSearchMode = SelectedSearchMode.SMART,
+    val channelWeights: Map<SearchChannel, Double> = getWeightsForMode(selectedMode),
     val topK: Int = 40,
     val minSemanticSimilarity: Float = 0.35f,
     val minTextSemanticSimilarity: Float = 0.1f,
     val minNeuralRetrievalSimilarity: Float = 0.15f
 ) {
+    companion object {
+        fun getWeightsForMode(mode: SelectedSearchMode): Map<SearchChannel, Double> {
+            return when (mode) {
+                SelectedSearchMode.SMART -> mapOf(
+                    SearchChannel.KEYWORD to 0.8,
+                    SearchChannel.SEMANTIC_CONTENT to 0.4,
+                    SearchChannel.SEMANTIC_VISUAL to 0.5,
+                    SearchChannel.PERSONALIZED to 0.1
+                )
+                SelectedSearchMode.VISUAL -> mapOf(
+                    SearchChannel.KEYWORD to 0.2,
+                    SearchChannel.SEMANTIC_CONTENT to 0.2,
+                    SearchChannel.SEMANTIC_VISUAL to 1.0,
+                    SearchChannel.PERSONALIZED to 0.05
+                )
+                SelectedSearchMode.TEXT -> mapOf(
+                    SearchChannel.KEYWORD to 1.0,
+                    SearchChannel.SEMANTIC_CONTENT to 0.8,
+                    SearchChannel.SEMANTIC_VISUAL to 0.1,
+                    SearchChannel.PERSONALIZED to 0.1
+                )
+            }
+        }
+    }
+
     init {
         require(rrfConstantK > 0) { "rrfConstantK must be positive (got $rrfConstantK)" }
         require(topK > 0) { "topK must be positive (got $topK)" }
@@ -241,7 +277,8 @@ data class HybridCandidate(
     val channelScores: Map<SearchChannel, Float>,
     val isAuthoritativeLexical: Boolean = false,
     val matchReasons: List<MatchReason> = emptyList(),
-    val matchExplanation: String = ""
+    val matchExplanation: String = "",
+    val selectedMode: SelectedSearchMode = SelectedSearchMode.SMART
 ) {
     init {
         require(mediaId.isNotBlank()) { "mediaId cannot be blank" }

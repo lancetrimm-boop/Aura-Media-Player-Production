@@ -629,6 +629,9 @@ fun AuraMainContent(
             featureName = activeDeniedFeature!!.displayName,
             monthlyProductDetails = repository.billingManager?.monthlyProductDetails?.collectAsStateWithLifecycle()?.value,
             annualProductDetails = repository.billingManager?.annualProductDetails?.collectAsStateWithLifecycle()?.value,
+            monthlyQueryState = repository.billingManager?.monthlyQueryState?.collectAsStateWithLifecycle()?.value ?: com.example.data.billing.SubscriptionQueryState.LOADING,
+            annualQueryState = repository.billingManager?.annualQueryState?.collectAsStateWithLifecycle()?.value ?: com.example.data.billing.SubscriptionQueryState.LOADING,
+            onRetryQuery = { repository.billingManager?.retryQueryProductDetails() },
             onBack = {
                 if (denialQueue.isNotEmpty()) {
                     activeDeniedFeature = denialQueue.first()

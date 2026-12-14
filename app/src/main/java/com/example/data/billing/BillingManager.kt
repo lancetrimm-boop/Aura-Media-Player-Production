@@ -30,6 +30,12 @@ sealed class BillingLaunchResult {
     data class LaunchFailed(val billingResult: BillingResult) : BillingLaunchResult()
 }
 
+enum class SubscriptionQueryState {
+    LOADING,
+    READY,
+    UNAVAILABLE
+}
+
 class BillingManager(
     private val context: Context,
     private val entitlementRepository: EntitlementRepository,
@@ -50,6 +56,14 @@ class BillingManager(
     private val _annualProductDetails = MutableStateFlow<ProductDetails?>(null)
     val annualProductDetails: StateFlow<ProductDetails?> = _annualProductDetails.asStateFlow()
 
+    private val _monthlyQueryState = MutableStateFlow<SubscriptionQueryState>(SubscriptionQueryState.LOADING)
+    val monthlyQueryState: StateFlow<SubscriptionQueryState> = _monthlyQueryState.asStateFlow()
+
+    private val _annualQueryState = MutableStateFlow<SubscriptionQueryState>(SubscriptionQueryState.LOADING)
+    val annualQueryState: StateFlow<SubscriptionQueryState> = _annualQueryState.asStateFlow()
+
+    private var timeoutJob: kotlinx.coroutines.Job? = null
+
     init {
         billingProvider = provider ?: AndroidBillingProvider(context, this)
         startConnection()
@@ -63,17 +77,39 @@ class BillingManager(
                     queryActivePurchases()
                 } else {
                     Log.w(TAG, "Billing setup failed with response code: ${result.responseCode}")
+                    _monthlyQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                    _annualQueryState.value = SubscriptionQueryState.UNAVAILABLE
                 }
             }
             override fun onBillingServiceDisconnected() {
                 Log.w(TAG, "Billing service disconnected. Attempting reconnect.")
-                // Reconnection can be retried on next operation if needed
+                _monthlyQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                _annualQueryState.value = SubscriptionQueryState.UNAVAILABLE
             }
         })
     }
 
     fun queryProductDetails() {
-        if (!billingProvider.isReady()) return
+        _monthlyQueryState.value = SubscriptionQueryState.LOADING
+        _annualQueryState.value = SubscriptionQueryState.LOADING
+
+        timeoutJob?.cancel()
+        timeoutJob = scope.launch(ioDispatcher) {
+            kotlinx.coroutines.delay(10000L)
+            withContext(Dispatchers.Main) {
+                if (_monthlyProductDetails.value == null) {
+                    _monthlyQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                }
+                if (_annualProductDetails.value == null) {
+                    _annualQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                }
+            }
+        }
+
+        if (!billingProvider.isReady()) {
+            Log.w(TAG, "Billing provider not ready during queryProductDetails.")
+            return
+        }
 
         val productList = listOf(
             QueryProductDetailsParams.Product.newBuilder()
@@ -91,25 +127,49 @@ class BillingManager(
             .build()
 
         billingProvider.queryProductDetailsAsync(params) { result, queryResult ->
+            timeoutJob?.cancel()
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                 val list = queryResult.productDetailsList
+                var foundMonthly = false
+                var foundAnnual = false
                 if (list != null) {
                     for (details in list) {
                         when (details.productId) {
                             MONTHLY_PRODUCT_ID -> {
                                 _monthlyProductDetails.value = details
+                                _monthlyQueryState.value = SubscriptionQueryState.READY
+                                foundMonthly = true
                                 Log.i(TAG, "Monthly product details loaded successfully.")
                             }
                             ANNUAL_PRODUCT_ID -> {
                                 _annualProductDetails.value = details
+                                _annualQueryState.value = SubscriptionQueryState.READY
+                                foundAnnual = true
                                 Log.i(TAG, "Annual product details loaded successfully.")
                             }
                         }
                     }
                 }
+                if (!foundMonthly) {
+                    _monthlyQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                }
+                if (!foundAnnual) {
+                    _annualQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                }
             } else {
                 Log.w(TAG, "Failed to query subscription product details: ${result.responseCode}")
+                _monthlyQueryState.value = SubscriptionQueryState.UNAVAILABLE
+                _annualQueryState.value = SubscriptionQueryState.UNAVAILABLE
             }
+        }
+    }
+
+    fun retryQueryProductDetails() {
+        Log.i(TAG, "Retrying subscription product details query.")
+        if (!billingProvider.isReady()) {
+            startConnection()
+        } else {
+            queryProductDetails()
         }
     }
 

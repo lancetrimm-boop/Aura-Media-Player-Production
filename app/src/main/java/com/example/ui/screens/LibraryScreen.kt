@@ -560,6 +560,38 @@ fun LibraryContent(
                     }
                 )
 
+                val mediaRepo = remember { MediaRepository.getInstance(context) }
+                val searchMode = mediaRepo.librarySearchMode.collectAsStateWithLifecycle().value
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AuraSpacing.M, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.data.semantic.SelectedSearchMode.values().forEach { mode ->
+                        val isSelected = searchMode == mode
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { mediaRepo.setLibrarySearchMode(mode) },
+                            label = { 
+                                Text(
+                                    text = when (mode) {
+                                        com.example.data.semantic.SelectedSearchMode.SMART -> "★ Smart"
+                                        com.example.data.semantic.SelectedSearchMode.VISUAL -> "📷 Visual"
+                                        com.example.data.semantic.SelectedSearchMode.TEXT -> "📝 Text"
+                                    },
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = DiscoveryViolet.copy(alpha = 0.15f),
+                                selectedLabelColor = DiscoveryViolet
+                            )
+                        )
+                    }
+                }
+
                 if (searchFieldValue.text.isNotBlank() || state.activeVisualReferences.isNotEmpty()) {
                     Surface(
                         modifier = Modifier

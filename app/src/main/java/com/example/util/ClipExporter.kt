@@ -52,6 +52,10 @@ object ClipExporter {
         clip: ClipCandidate,
         repository: MediaRepository
     ): ExportResult = withContext(Dispatchers.IO) {
+        val entitlementRepo = repository.entitlementRepository
+        if (entitlementRepo != null && !entitlementRepo.isFeatureAvailable(com.example.data.entitlement.ProFeature.CLIP_EXPORT)) {
+            return@withContext ExportResult(false, null, null, "Aura Pro required for A/B Clip Export")
+        }
         var tempLocalSourceFile: File? = null
         var tempOutputFile: File? = null
         try {

@@ -2,6 +2,7 @@ package com.example.data.semantic
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class SearchRequestTest {
@@ -12,6 +13,7 @@ class SearchRequestTest {
         assertEquals("beach", request.query)
         assertEquals(8, request.requestId.length)
         assertEquals(SearchQueryType.TEXT, request.queryType)
+        assertEquals(SelectedSearchMode.SMART, request.selectedMode)
     }
 
     @Test
@@ -21,6 +23,7 @@ class SearchRequestTest {
         assertArrayEquals(vector, request.visualVector, 0.0f)
         assertEquals(8, request.requestId.length)
         assertEquals(SearchQueryType.VISUAL, request.queryType)
+        assertEquals(SelectedSearchMode.VISUAL, request.selectedMode)
     }
 
     @Test
@@ -28,6 +31,20 @@ class SearchRequestTest {
         val vector = FloatArray(512) { 0.1f }
         val request = SearchRequest.Compound(query = "sunset", visualVector = vector)
         assertEquals(SearchQueryType.COMPOUND, request.queryType)
+        assertEquals(SelectedSearchMode.SMART, request.selectedMode)
+    }
+
+    @Test
+    fun testSearchModePropagation() {
+        val requestText = SearchRequest.Text("vacation", selectedMode = SelectedSearchMode.TEXT)
+        assertEquals(SelectedSearchMode.TEXT, requestText.selectedMode)
+
+        val requestVisual = SearchRequest.Visual(FloatArray(512), selectedMode = SelectedSearchMode.VISUAL)
+        assertEquals(SelectedSearchMode.VISUAL, requestVisual.selectedMode)
+
+        val config = HybridSearchConfig(selectedMode = SelectedSearchMode.VISUAL)
+        assertEquals(SelectedSearchMode.VISUAL, config.selectedMode)
+        assertEquals(1.0, config.channelWeights[SearchChannel.SEMANTIC_VISUAL] ?: 0.0, 1e-4)
     }
 
     @Test

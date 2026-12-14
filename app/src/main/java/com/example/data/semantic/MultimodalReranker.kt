@@ -74,10 +74,19 @@ class VideoIntelligenceReranker : MultimodalReranker {
                 reasons.add(MatchReason(MatchReasonType.MULTI_CHANNEL_ALIGNMENT, 0.85f, "Matched by both text and visual appearance"))
             }
 
-            // 1.1 Lexical Protection Boost (Plan 1 Step 1.2)
+            // 1.1 Lexical Protection Boost (Intent-aware and Mode-aware)
+            val lexicalMultiplier = when (candidate.selectedMode) {
+                SelectedSearchMode.TEXT -> LEXICAL_PROTECTION_BOOST // 5.0x
+                SelectedSearchMode.VISUAL -> 1.0 // Suppressed in Visual mode
+                SelectedSearchMode.SMART -> {
+                    if (candidate.isAuthoritativeLexical) LEXICAL_PROTECTION_BOOST
+                    else 1.0
+                }
+            }
+
             if (candidate.isAuthoritativeLexical) {
-                boostedScore *= LEXICAL_PROTECTION_BOOST
-                explanation += " [Lexical Protection Boost]"
+                boostedScore *= lexicalMultiplier
+                explanation += " [Lexical Protection Boost: ${lexicalMultiplier}x]"
             }
 
             // 2. Multi-Reference Intersection Reranking

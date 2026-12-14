@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 data class ConversionResult(
     val isSuccess: Boolean,
@@ -28,6 +31,16 @@ data class ConversionResult(
 )
 
 object AuraMediaConverter {
+
+    fun getCacheIdentity(itemId: String): String {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val bytes = digest.digest(itemId.toByteArray(Charsets.UTF_8))
+            bytes.joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            itemId.replace("[^a-zA-Z0-9_-]".toRegex(), "_")
+        }
+    }
 
     suspend fun convertToUniversalFormat(
         context: Context,
@@ -44,16 +57,31 @@ object AuraMediaConverter {
         val outputDir = File(cacheDir, "aura_converted")
         if (!outputDir.exists()) outputDir.mkdirs()
 
-        val outputFileName = "aura_converted_${System.currentTimeMillis()}_${item.id.takeLast(6)}.mp4"
-        val outputFile = File(outputDir, outputFileName)
+        // Clean up abandoned .tmp files older than 1 hour safely
+        try {
+            val now = System.currentTimeMillis()
+            outputDir.listFiles { _, name -> name.endsWith(".tmp") }?.forEach { tmpFile ->
+                if (now - tmpFile.lastModified() > 3600_000L) {
+                    tmpFile.delete()
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Unique UUID immutable generation filenames
+        val uniqueUuid = java.util.UUID.randomUUID().toString()
+        val sanitizedId = item.id.replace("[^a-zA-Z0-9_-]".toRegex(), "_")
+        val tempFileName = "aura_converting_${sanitizedId}_$uniqueUuid.tmp"
+        val tempFile = File(outputDir, tempFileName)
+
+        val finalFileName = "aura_converted_${sanitizedId}_$uniqueUuid.mp4"
+        val finalFile = File(outputDir, finalFileName)
 
         onProgress?.invoke(10)
 
-        // Step 1: Perform Transcode / Remux operation
-        val transcodeOk = performTranscodeOrRemux(context, sourceUriStr, outputFile, onProgress)
+        val transcodeOk = performTranscodeOrRemux(context, sourceUriStr, tempFile, onProgress)
 
-        if (!transcodeOk || !outputFile.exists() || outputFile.length() <= 0L) {
-            if (outputFile.exists()) outputFile.delete()
+        if (!transcodeOk || !tempFile.exists() || tempFile.length() <= 0L) {
+            if (tempFile.exists()) tempFile.delete()
             return@withContext ConversionResult(
                 isSuccess = false,
                 convertedUri = null,
@@ -64,11 +92,11 @@ object AuraMediaConverter {
 
         onProgress?.invoke(80)
 
-        // Step 2: Validate converted output using MediaMetadataRetriever
+        // Step 2: Validate temporary output using MediaMetadataRetriever
         var outputDurationMs = 0L
         try {
             val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(outputFile.absolutePath)
+            retriever.setDataSource(tempFile.absolutePath)
             val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             outputDurationMs = durStr?.toLongOrNull() ?: 0L
             retriever.release()
@@ -77,7 +105,7 @@ object AuraMediaConverter {
         }
 
         if (outputDurationMs <= 0L && item.durationMs > 0) {
-            if (outputFile.exists()) outputFile.delete()
+            if (tempFile.exists()) tempFile.delete()
             return@withContext ConversionResult(
                 isSuccess = false,
                 convertedUri = null,
@@ -87,18 +115,18 @@ object AuraMediaConverter {
         }
 
         // Step 3: Validate Thumbnail Generation
-        val convertedUriStr = Uri.fromFile(outputFile).toString()
-        val thumbBitmap = MediaThumbnailFetcher.getThumbnail(context, convertedUriStr)
+        val tempUriStr = Uri.fromFile(tempFile).toString()
+        val thumbBitmap = MediaThumbnailFetcher.getThumbnail(context, tempUriStr)
         if (thumbBitmap == null) {
-            // Re-attempt thumb check
+            // Optional thumbnail check
         }
 
         onProgress?.invoke(90)
 
-        // Step 4: Verify with AuraMediaCompatibilityEngine
-        val report = AuraMediaCompatibilityEngine.analyzeMedia(context, convertedUriStr, "VIDEO")
+        // Step 4: Verify compatibility
+        val report = AuraMediaCompatibilityEngine.analyzeMedia(context, tempUriStr, "VIDEO")
         if (report.status == CompatibilityStatus.CORRUPT || report.status == CompatibilityStatus.UNREADABLE) {
-            if (outputFile.exists()) outputFile.delete()
+            if (tempFile.exists()) tempFile.delete()
             return@withContext ConversionResult(
                 isSuccess = false,
                 convertedUri = null,
@@ -107,7 +135,37 @@ object AuraMediaConverter {
             )
         }
 
-        // Step 5: Optionally Delete Original File if requested
+        // Step 5: Atomic Publish (Rename .tmp -> .mp4)
+        var publishedSuccessfully = tempFile.renameTo(finalFile)
+        if (!publishedSuccessfully) {
+            try {
+                Files.move(tempFile.toPath(), finalFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                publishedSuccessfully = finalFile.exists()
+            } catch (e: Exception) {
+                Log.w("AuraMediaConverter", "Atomic rename failed, falling back to standard copy: ${e.message}")
+                publishedSuccessfully = try {
+                    tempFile.copyTo(finalFile, overwrite = true)
+                    tempFile.delete()
+                    finalFile.exists()
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+
+        if (!publishedSuccessfully || !finalFile.exists() || finalFile.length() <= 0L) {
+            if (tempFile.exists()) tempFile.delete()
+            return@withContext ConversionResult(
+                isSuccess = false,
+                convertedUri = null,
+                convertedFile = null,
+                errorMessage = "Atomic publishing failed to commit converted cache file"
+            )
+        }
+
+        val convertedUriStr = Uri.fromFile(finalFile).toString()
+
+        // Step 6: Optionally Delete Original File if requested
         if (deleteOriginalAfter) {
             try {
                 if (sourceUriStr.startsWith("/")) {
@@ -116,7 +174,7 @@ object AuraMediaConverter {
                 } else if (sourceUriStr.startsWith("content://")) {
                     context.contentResolver.delete(Uri.parse(sourceUriStr), null, null)
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Delete failed, preserve converted
             }
         }
@@ -136,7 +194,7 @@ object AuraMediaConverter {
         ConversionResult(
             isSuccess = true,
             convertedUri = convertedUriStr,
-            convertedFile = outputFile,
+            convertedFile = finalFile,
             updatedItem = updatedItem
         )
     }

@@ -114,4 +114,14 @@ class HybridSearchEngineTest {
         val engine = DefaultHybridSearchEngine(core)
         assertTrue(engine.isSemanticReady())
     }
+
+    @Test
+    fun testSearchModePropagation() {
+        val request = SearchRequest.Text("vacation", selectedMode = SelectedSearchMode.TEXT)
+        assertEquals(SelectedSearchMode.TEXT, request.selectedMode)
+
+        val config = HybridSearchConfig(selectedMode = SelectedSearchMode.VISUAL)
+        assertEquals(SelectedSearchMode.VISUAL, config.selectedMode)
+        assertEquals(1.0, config.channelWeights[SearchChannel.SEMANTIC_VISUAL] ?: 0.0, 1e-4)
+    }
 }

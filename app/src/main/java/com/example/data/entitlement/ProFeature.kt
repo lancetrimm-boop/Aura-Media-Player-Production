@@ -10,5 +10,6 @@ enum class ProFeature(val displayName: String) {
     CLEANUP_AUTOMATION("Cleanup Automation"),
     MOMENTS_EXPORT("Aura Moments Export"),
     SEE_SIMILAR_SEARCH("See Similar Search"),
-    VISUAL_SEARCH("Visual Search")
+    VISUAL_SEARCH("Visual Search"),
+    CLIP_EXPORT("Aura Clip Export")
 }

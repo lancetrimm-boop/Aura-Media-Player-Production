@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
  */
 class SlideshowPlaybackManager(private val context: Context) {
     private var exoPlayer: ExoPlayer? = null
+    private var currentAcquiredUri: String? = null
     private val TAG = "SlideshowPlaybackManager"
 
     fun getPlayer(): Player {
@@ -30,19 +31,33 @@ class SlideshowPlaybackManager(private val context: Context) {
     @OptIn(UnstableApi::class)
     fun prepareVideo(item: MediaItem) {
         val player = exoPlayer ?: getPlayer()
-        val uri = item.uriPath.ifBlank { item.imageUrl }
+        val candidateUri = item.convertedUri?.ifBlank { null } ?: item.uriPath.ifBlank { item.imageUrl }
         
+        val repository = MediaRepository.getInstance(context)
+        val usableUri = if (repository.acquirePlaybackUri(candidateUri)) {
+            currentAcquiredUri?.let { repository.releasePlaybackUri(it) }
+            currentAcquiredUri = candidateUri
+            candidateUri
+        } else {
+            item.uriPath.ifBlank { item.imageUrl }
+        }
+
         Log.d(TAG, "Preparing video candidate: ${item.title}")
-        player.setMediaItem(Media3Item.fromUri(uri))
+        player.setMediaItem(Media3Item.fromUri(usableUri))
         player.prepare()
     }
 
     fun stop() {
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
+        currentAcquiredUri?.let { 
+            MediaRepository.getInstance(context).releasePlaybackUri(it)
+            currentAcquiredUri = null
+        }
     }
 
     fun release() {
+        stop()
         exoPlayer?.release()
         exoPlayer = null
         Log.d(TAG, "Slideshow playback resources released")

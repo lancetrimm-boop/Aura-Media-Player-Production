@@ -94,6 +94,7 @@ data class IntelligenceRequest(
     val filterType: String = "ALL",
     val explicitConstraints: Map<String, String> = emptyMap(),
     val useLegacyRanking: Boolean = false,
+    val searchMode: com.example.data.semantic.SelectedSearchMode = com.example.data.semantic.SelectedSearchMode.SMART,
     val requestId: String = java.util.UUID.randomUUID().toString().take(8),
     /** Deterministic items for developer replay. Bypasses repository access. */
     val poolOverride: List<MediaItem>? = null,

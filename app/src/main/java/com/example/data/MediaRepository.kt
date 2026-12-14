@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
+import java.io.File
 import kotlin.random.Random
 
 // --- Domain Models ---
@@ -239,6 +240,20 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     var intelligentSort: IntelligentSortOption get() = _selectedIntelligentSort.value; set(v) { if (v == IntelligentSortOption.SURPRISE_ME) refreshSort(); _selectedIntelligentSort.value = v; resetLibraryPage(); scope.launch { database?.userPreferenceDao()?.insertPreference(UserPreferenceEntity("selected_intelligent_sort", v.name)) } }
     
     private val _librarySearchRequest = MutableStateFlow<SearchRequest>(SearchRequest.Text("")); val librarySearchRequest = _librarySearchRequest.asStateFlow()
+    private val _librarySearchMode = MutableStateFlow(com.example.data.semantic.SelectedSearchMode.SMART)
+    val librarySearchMode: StateFlow<com.example.data.semantic.SelectedSearchMode> = _librarySearchMode.asStateFlow()
+
+    fun setLibrarySearchMode(mode: com.example.data.semantic.SelectedSearchMode) {
+        _librarySearchMode.value = mode
+        val cur = _librarySearchRequest.value
+        _librarySearchRequest.value = when (cur) {
+            is SearchRequest.Text -> cur.copy(selectedMode = mode)
+            is SearchRequest.Visual -> cur.copy(selectedMode = mode)
+            is SearchRequest.Compound -> cur.copy(selectedMode = mode)
+            is SearchRequest.MultiVisual -> cur.copy(selectedMode = mode)
+        }
+    }
+
     var librarySearchQuery: String get() = _librarySearchRequest.value.query ?: ""; set(v) { 
         val cur = _librarySearchRequest.value 
         resetLibraryPage() 
@@ -579,6 +594,11 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
                         } 
                     }
                     LegacyDatabaseEncryptionMigrator.cleanupLegacyBackups(context)
+                    try {
+                        reconcileOrphanedConvertedCache(context)
+                    } catch (e: Exception) {
+                        Log.w("MediaRepository", "Failed to reconcile orphaned converted cache: ${e.message}")
+                    }
                 } catch (t: Throwable) { if (t !is CancellationException) { _databaseErrorMessage.value = t.message; _databaseState.value = DatabaseState.TRANSITION_FAILED } }
             }
         }
@@ -2102,7 +2122,244 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
     
     private fun isEphemeralReason(reason: String?): Boolean = reason != null && (reason in setOf("Surprise!", "For You", "Hidden Gem", "Best Match", "Personalized", "New Discovery", "Blast from the Past", "Your Favorite") || Regex("""\d+% Match""").matches(reason))
     
-    suspend fun convertMediaItem(context: Context, itemId: String, deleteOriginalAfter: Boolean = false, onProgress: ((Int) -> Unit)? = null): ConversionResult { val item = getMediaItemById(itemId) ?: return ConversionResult(false, null, null, "Not found"); return AuraMediaConverter.convertToUniversalFormat(context, item, deleteOriginalAfter, onProgress).also { if (it.isSuccess && it.updatedItem != null) { val updated = it.updatedItem!!; updateMediaItemsState { list -> list.map { if (it.id == itemId) updated else it } }; database?.mediaDao()?.update(updated.toEntity()) } } }
+    private val conversionMutexes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    val databaseWriteLock = Mutex()
+
+    suspend fun convertMediaItem(context: Context, itemId: String, deleteOriginalAfter: Boolean = false, onProgress: ((Int) -> Unit)? = null): ConversionResult {
+        val mutex = conversionMutexes.getOrPut(itemId) { Mutex() }
+        return mutex.withLock {
+            val db = database
+            val mediaDao = db?.mediaDao()
+            if (db == null || mediaDao == null) {
+                return@withLock ConversionResult(false, null, null, "Database instance unavailable for persistence")
+            }
+
+            val item = getMediaItemById(itemId) ?: return@withLock ConversionResult(false, null, null, "Not found")
+            if (item.conversionStatus == ConversionStatus.CONVERTED && !item.convertedUri.isNullOrBlank()) {
+                return@withLock ConversionResult(true, item.convertedUri, null, null, item)
+            }
+
+            val result = AuraMediaConverter.convertToUniversalFormat(context, item, deleteOriginalAfter, onProgress)
+            if (result.isSuccess && result.updatedItem != null && result.convertedFile != null) {
+                val updated = result.updatedItem!!
+                val finalFile = result.convertedFile!!
+                val expectedUri = result.convertedUri!!
+                return@withLock databaseWriteLock.withLock {
+                    withContext(NonCancellable) {
+                        try {
+                            mediaDao.update(updated.toEntity())
+                            val allEntities = mediaDao.getAllMediaSync()
+                            val isReferencedAnywhere = allEntities.any { it.id == itemId && it.convertedUri == expectedUri }
+                            if (isReferencedAnywhere) {
+                                updateMediaItemsState { list -> list.map { if (it.id == itemId) updated else it } }
+                                result
+                            } else {
+                                Log.w("MediaRepository", "Database persistence mismatch after publish for item $itemId; reclaiming file.")
+                                if (finalFile.exists()) finalFile.delete()
+                                ConversionResult(false, null, null, "Database persistence verification failed")
+                            }
+                        } catch (e: Exception) {
+                            Log.e("MediaRepository", "Database persistence exception after publish for item $itemId; preserving file (fail-closed uncertainty).", e)
+                            // Fail-closed safety: Never delete a file when database outcome is uncertain or throws!
+                            ConversionResult(false, null, null, "Database persistence failed: ${e.message}")
+                        }
+                    }
+                }
+            } else {
+                return@withLock result
+            }
+        }
+    }
+
+    private val playbackCleanupLock = java.util.concurrent.locks.ReentrantLock()
+    private val activePlaybackUriReferences = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    private val deletionReservedUris = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun acquirePlaybackUri(uri: String): Boolean {
+        playbackCleanupLock.lock()
+        try {
+            if (uri.isBlank()) return false
+            val canonicalPath = try {
+                val decoded = try { java.net.URLDecoder.decode(uri, "UTF-8") } catch (_: Exception) { uri }
+                val pathWithoutScheme = decoded.removePrefix("file://").removePrefix("file:/").removePrefix("file:")
+                val fixedPath = if (pathWithoutScheme.length > 1 && pathWithoutScheme[1] == ':') {
+                    pathWithoutScheme
+                } else if (pathWithoutScheme.startsWith("/")) {
+                    pathWithoutScheme
+                } else {
+                    "/$pathWithoutScheme"
+                }
+                var file = File(fixedPath)
+                if (!file.exists()) {
+                    val parsedPath = Uri.parse(uri).path
+                    if (parsedPath != null) {
+                        file = File(if (parsedPath.length > 2 && parsedPath[0] == '/' && parsedPath[2] == ':') parsedPath.substring(1) else parsedPath)
+                    }
+                }
+                if (!file.exists()) {
+                    file = File(uri)
+                }
+                if (!file.exists()) return false
+                file.canonicalPath
+            } catch (_: Exception) {
+                return false
+            }
+            if (deletionReservedUris.contains(canonicalPath) || deletionReservedUris.contains(uri)) {
+                return false
+            }
+            activePlaybackUriReferences.getOrPut(canonicalPath) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+            activePlaybackUriReferences.getOrPut(uri) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+            return true
+        } finally {
+            playbackCleanupLock.unlock()
+        }
+    }
+
+    fun releasePlaybackUri(uri: String) {
+        playbackCleanupLock.lock()
+        try {
+            if (uri.isBlank()) return
+            val canonicalPath = try { File(Uri.parse(uri).path ?: uri).canonicalPath } catch (_: Exception) { uri }
+            activePlaybackUriReferences[canonicalPath]?.let { counter ->
+                if (counter.decrementAndGet() <= 0) {
+                    activePlaybackUriReferences.remove(canonicalPath)
+                }
+            }
+            activePlaybackUriReferences[uri]?.let { counter ->
+                if (counter.decrementAndGet() <= 0) {
+                    activePlaybackUriReferences.remove(uri)
+                }
+            }
+        } finally {
+            playbackCleanupLock.unlock()
+        }
+    }
+
+    fun reconcileOrphanedConvertedCache(context: Context) {
+        val db = database
+        val mediaDao = db?.mediaDao()
+        if (db == null || mediaDao == null) {
+            Log.w("MediaRepository", "Orphaned cache reconciliation skipped: database unavailable.")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            databaseWriteLock.withLock {
+                try {
+                    val cacheDir = context.cacheDir
+                    val outputDir = File(cacheDir, "aura_converted")
+                    if (!outputDir.exists() || !outputDir.isDirectory) return@withLock
+                    val outputDirCanonical = outputDir.canonicalFile
+
+                    val allEntities = try { mediaDao.getAllMediaSync() } catch (_: Exception) { emptyList() }
+                    val referencedPaths = mutableSetOf<String>()
+                    allEntities.forEach { entity ->
+                        val uriStr = entity.convertedUri
+                        if (!uriStr.isNullOrBlank()) {
+                            try {
+                                val uri = Uri.parse(uriStr)
+                                if (uri.scheme == "file") {
+                                    uri.path?.let { 
+                                        val f = File(it).canonicalFile
+                                        referencedPaths.add(f.canonicalPath) 
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+
+                    var examinedCount = 0
+                    var preservedCount = 0
+                    var removedCount = 0
+
+                    outputDir.listFiles()?.forEach { file ->
+                        if (file.isFile) {
+                            examinedCount++
+                            val isTemp = file.name.endsWith(".tmp")
+                            if (isTemp) {
+                                preservedCount++
+                                return@forEach
+                            }
+
+                            val fileCanonical = try {
+                                if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                                    preservedCount++
+                                    return@forEach
+                                }
+                                file.canonicalFile
+                            } catch (_: Exception) {
+                                preservedCount++
+                                return@forEach
+                            }
+
+                            if (fileCanonical.parentFile?.canonicalFile != outputDirCanonical) {
+                                preservedCount++
+                                return@forEach
+                            }
+
+                            val uriStr = Uri.fromFile(file).toString()
+                            val canonicalPath = fileCanonical.canonicalPath
+
+                            playbackCleanupLock.lock()
+                            var isReserved = false
+                            try {
+                                val stillReferenced = referencedPaths.contains(canonicalPath)
+                                val activeRefs = activePlaybackUriReferences[uriStr]?.get() ?: 0
+                                val isRecent = System.currentTimeMillis() - file.lastModified() < 300_000L
+
+                                if (!stillReferenced && activeRefs == 0 && !isRecent) {
+                                    deletionReservedUris.add(canonicalPath)
+                                    deletionReservedUris.add(uriStr)
+                                    isReserved = true
+                                }
+                            } finally {
+                                playbackCleanupLock.unlock()
+                            }
+
+                            if (isReserved) {
+                                try {
+                                    val recheckedReferenced = try {
+                                        mediaDao.getAllMediaSync().mapNotNull { it.convertedUri }.any {
+                                            try { File(Uri.parse(it).path ?: "").canonicalPath == canonicalPath } catch (_: Exception) { false }
+                                        }
+                                    } catch (_: Exception) {
+                                        true // Fail-closed on DB error
+                                    }
+
+                                    if (!recheckedReferenced) {
+                                        val deleted = file.delete()
+                                        if (deleted) {
+                                            removedCount++
+                                            Log.i("MediaRepository", "Reconciled orphaned converted cache file: ${file.name}")
+                                        } else {
+                                            preservedCount++
+                                        }
+                                    } else {
+                                        preservedCount++
+                                    }
+                                } catch (e: Exception) {
+                                    preservedCount++
+                                    Log.w("MediaRepository", "Error deleting orphaned converted cache file ${file.name}: ${e.message}")
+                                } finally {
+                                    playbackCleanupLock.lock()
+                                    try {
+                                        deletionReservedUris.remove(canonicalPath)
+                                        deletionReservedUris.remove(uriStr)
+                                    } finally {
+                                        playbackCleanupLock.unlock()
+                                    }
+                                }
+                            } else {
+                                preservedCount++
+                            }
+                        }
+                    }
+                    Log.i("MediaRepository", "Orphaned cache reconciliation complete - Examined: $examinedCount, Preserved: $preservedCount, Removed: $removedCount")
+                } catch (e: Exception) {
+                    Log.e("MediaRepository", "Orphaned cache reconciliation failed safely (fail-closed): ${e.message}")
+                }
+            }
+        }
+    }
     
     suspend fun getSimilarMedia(item: MediaItem, requestId: String = "NONE"): IntelligenceResponse {
         val isEntitled = entitlementRepository?.isFeatureAvailable(
@@ -2154,7 +2411,8 @@ class MediaRepository(val dispatcher: CoroutineDispatcher = Dispatchers.IO) {
         searchGeneration++
         activeVisualSearchJob?.cancel()
         _activeVisualReferences.value = emptyList()
-        _librarySearchRequest.value = SearchRequest.Text("") 
+        _librarySearchMode.value = SelectedSearchMode.SMART
+        _librarySearchRequest.value = SearchRequest.Text("", selectedMode = SelectedSearchMode.SMART) 
     }
     fun searchByImage(bitmap: android.graphics.Bitmap, uri: String? = null) {
         val previousJob = activeVisualSearchJob

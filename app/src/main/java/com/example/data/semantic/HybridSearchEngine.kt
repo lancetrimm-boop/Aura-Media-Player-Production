@@ -50,12 +50,17 @@ class DefaultHybridSearchEngine(
         request: SearchRequest,
         config: HybridSearchConfig
     ): HybridSearchResult {
+        val activeConfig = if (config.selectedMode != request.selectedMode) {
+            config.copy(selectedMode = request.selectedMode, channelWeights = HybridSearchConfig.getWeightsForMode(request.selectedMode))
+        } else config
+
         val coreRequest = IntelligenceRequest(
             mode = IntelligenceMode.SEARCH,
             query = request.query,
             visualVector = request.visualVector,
             queryVectors = if (request is SearchRequest.MultiVisual) request.visualVectors else null,
-            limit = config.topK,
+            limit = activeConfig.topK,
+            searchMode = request.selectedMode,
             useLegacyRanking = false, 
             requestId = request.requestId
         )
@@ -89,12 +94,15 @@ class DefaultHybridSearchEngine(
                     rrfScore = candidate.rankScore,
                     channelRanks = ranks,
                     channelScores = scores,
-                    matchExplanation = candidate.provenance
+                    matchExplanation = candidate.provenance,
+                    selectedMode = request.selectedMode
                 )
             },
             latencyMs = response.latencyMs,
             totalCandidatesConsidered = response.candidates.size,
             channelCandidateCounts = emptyMap(),
+            deepRerankCount = response.candidates.count { it.evidence.any { ev -> ev.type == EvidenceType.VISUAL_SIMILARITY } },
+            frameVectorsLoaded = response.candidates.size,
             isSuccess = response.isSuccess,
             errorMessage = response.errorMessage
         )

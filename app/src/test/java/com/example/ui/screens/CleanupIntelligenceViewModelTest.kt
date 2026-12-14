@@ -56,7 +56,6 @@ class CleanupIntelligenceViewModelTest {
 
     @Test
     fun testViewModel_InitialLoad_GeneratesStats() = runTest {
-        // Advance time to allow internal launch to complete
         testDispatcher.scheduler.advanceUntilIdle()
         
         val state = viewModel.uiState.value
@@ -65,22 +64,21 @@ class CleanupIntelligenceViewModelTest {
         assertTrue(state.totalRecommendations > 0)
         assertEquals(1, state.forgottenCount)
         assertEquals(5000L + 600 * 1024 * 1024L, state.potentialStorageRecovery)
+        assertEquals(AnalysisStatus.COMPLETE_WITH_CANDIDATES, state.analysisStatus)
     }
 
     @Test
     fun testViewModel_NonPro_LockedState() = runTest {
-        // Given a non-pro user
         whenever(entitlementRepository.isFeatureAvailable(ProFeature.CLEANUP_AUTOMATION)).thenReturn(false)
         whenever(entitlementRepository.proState).thenReturn(MutableStateFlow(com.example.data.entitlement.ProState.Free))
         
-        // When analysis is refreshed
         viewModel.refreshAnalysis()
         testDispatcher.scheduler.advanceUntilIdle()
         
-        // Then state is locked
         val state = viewModel.uiState.value
         assertTrue(state.isLocked)
         assertFalse(state.isLoading)
+        assertEquals(AnalysisStatus.INCOMPLETE, state.analysisStatus)
     }
 
     @Test
@@ -99,9 +97,37 @@ class CleanupIntelligenceViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
         
         val state = viewModel.uiState.value
-        // Verify protected item is in highestScoreItems list
         assertTrue(state.highestScoreItems.any { it.id == "1" })
-        // Verify protected item is NOT in cleanup recommendations
         assertFalse(state.lowestScoreItems.any { it.mediaId == "1" })
+    }
+
+    @Test
+    fun testViewModel_AnalysisCompleteNoCandidates() = runTest {
+        repository.setMediaItemsForTesting(emptyList())
+        viewModel.refreshAnalysis()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(AnalysisStatus.COMPLETE_NO_CANDIDATES, state.analysisStatus)
+        assertFalse(state.isLoading)
+    }
+
+    @Test
+    fun testViewModel_AnalysisException_SetsFailedState() = runTest {
+        val mockRepo = mock<MediaRepository>()
+        whenever(mockRepo.databaseState).thenReturn(MutableStateFlow(com.example.data.DatabaseState.READY))
+        whenever(mockRepo.mediaItems).thenReturn(MutableStateFlow(listOf(MediaItem(id = "1", title = "Test", mediaType = "PHOTO"))))
+        whenever(mockRepo.observeVisualIndexReadiness()).thenReturn(kotlinx.coroutines.flow.flowOf(com.example.data.VisualIndexReadiness(
+            state = com.example.data.VisualIndexState.GREEN_READY, totalEligible = 1, verifiedVisualCount = 1, pendingCount = 0, processingCount = 0, failedCount = 0, label = "", isModelReady = true, isInitialScanComplete = true
+        )))
+        whenever(mockRepo.getSkipCounts(any())).thenThrow(RuntimeException("Simulated Analysis Error"))
+
+        val vm = CleanupIntelligenceViewModel(mockRepo, entitlementRepository, testDispatcher)
+        vm.refreshAnalysis()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertFalse(state.isLoading)
+        assertEquals(AnalysisStatus.FAILED, state.analysisStatus)
     }
 }

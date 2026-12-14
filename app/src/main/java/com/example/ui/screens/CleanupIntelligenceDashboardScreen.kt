@@ -172,7 +172,16 @@ fun CleanupIntelligenceDashboardScreen(
                 
                 if (uiState.lowestScoreItems.isEmpty()) {
                     item {
-                        Text("Your library looks healthy. Aura hasn't found any cleanup recommendations yet.", color = AuraOnSurfaceVariant)
+                        val message = when (uiState.analysisStatus) {
+                            AnalysisStatus.COMPLETE_NO_CANDIDATES -> "Analysis complete — no candidates identified. Your library looks healthy."
+                            AnalysisStatus.INCOMPLETE -> "Analysis incomplete — some records could not be evaluated."
+                            AnalysisStatus.FAILED -> "Analysis failed — an error prevented completion."
+                            AnalysisStatus.IN_PROGRESS -> "Analysis in progress..."
+                            AnalysisStatus.COMPLETE_WITH_CANDIDATES -> ""
+                        }
+                        if (message.isNotEmpty()) {
+                            Text(message, color = AuraOnSurfaceVariant)
+                        }
                     }
                 } else {
                     items(uiState.lowestScoreItems) { rec ->

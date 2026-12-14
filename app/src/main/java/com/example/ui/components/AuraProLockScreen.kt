@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.billingclient.api.ProductDetails
+import com.example.data.billing.SubscriptionQueryState
 import com.example.data.entitlement.SubscriptionType
 import com.example.ui.theme.*
 
@@ -29,6 +30,9 @@ fun AuraProLockScreen(
     featureName: String,
     monthlyProductDetails: ProductDetails? = null,
     annualProductDetails: ProductDetails? = null,
+    monthlyQueryState: SubscriptionQueryState = SubscriptionQueryState.READY,
+    annualQueryState: SubscriptionQueryState = SubscriptionQueryState.READY,
+    onRetryQuery: () -> Unit = {},
     onBack: () -> Unit,
     onSubscribe: (SubscriptionType) -> Unit = {},
     onRestorePurchases: () -> Unit = {}
@@ -36,6 +40,8 @@ fun AuraProLockScreen(
     var selectedPlan by remember { mutableStateOf(SubscriptionType.ANNUAL) }
     
     val selectedDetails = if (selectedPlan == SubscriptionType.ANNUAL) annualProductDetails else monthlyProductDetails
+    val selectedQueryState = if (selectedPlan == SubscriptionType.ANNUAL) annualQueryState else monthlyQueryState
+
     val hasTrial = remember(selectedDetails) {
         selectedDetails?.subscriptionOfferDetails?.any { offer ->
             offer.pricingPhases.pricingPhaseList.any { phase ->
@@ -193,19 +199,83 @@ fun AuraProLockScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
+            var isPurchasing by remember { mutableStateOf(false) }
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val isDetailsLoading = selectedQueryState == SubscriptionQueryState.LOADING
+                val isUnavailable = selectedQueryState == SubscriptionQueryState.UNAVAILABLE
+
+                if (isUnavailable) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFFFEBEE),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Subscription catalog is currently unavailable. Please check your connection or Play Store account.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFC62828),
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onRetryQuery,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiscoveryViolet)
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 Button(
-                    onClick = { onSubscribe(selectedPlan) },
+                    onClick = {
+                        if (!isDetailsLoading && !isUnavailable && !isPurchasing) {
+                            isPurchasing = true
+                            onSubscribe(selectedPlan)
+                        }
+                    },
+                    enabled = !isDetailsLoading && !isUnavailable && !isPurchasing,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DiscoveryViolet),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DiscoveryViolet,
+                        disabledContainerColor = AuraSubtleBorder
+                    ),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    val buttonText = if (hasTrial) "Start 7-Day Free Trial" else "Subscribe to Aura Pro"
-                    Text(buttonText, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    if (isDetailsLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Loading subscription details...", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    } else if (isPurchasing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Starting subscription...", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    } else if (isUnavailable) {
+                        Text("Subscription Unavailable", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AuraMutedSlate)
+                    } else {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val buttonText = if (hasTrial) "Start 7-Day Free Trial" else "Subscribe to Aura Pro"
+                        Text(buttonText, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
